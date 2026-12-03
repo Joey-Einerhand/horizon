@@ -2125,6 +2125,8 @@ pub type SavedStructureStarts =
 
 trait SeededPipeline: Send + Sync {
     fn set_saved_starts(&self, source: Arc<SavedStructureStarts>);
+    /// Trims the structure starts built from now on to the pieces `shaper` keeps.
+    fn set_piece_filter(&self, shaper: Arc<dyn horizon_core::chunk_shape::ChunkShaper>);
     fn generate(
         &self,
         worker: &mut WorkerState,
@@ -2388,6 +2390,11 @@ where
     fn set_saved_starts(&self, source: Arc<SavedStructureStarts>) {
         if let Some(structures) = &self.structures {
             structures.set_saved_starts(source);
+        }
+    }
+    fn set_piece_filter(&self, shaper: Arc<dyn horizon_core::chunk_shape::ChunkShaper>) {
+        if let Some(structures) = &self.structures {
+            structures.set_piece_filter(shaper);
         }
     }
     fn forget_structure_starts(&self) {
@@ -3107,6 +3114,9 @@ impl OverworldGenerator {
         }
         let mut generator = Self::from_stem(data, seed, &stem, with_structures, regions, None)?;
         generator.chunk_shaper = super::chunk_shaper::chunk_shaper_for(dimension, seed);
+        if let Some(shaper) = &generator.chunk_shaper {
+            generator.pipeline.set_piece_filter(shaper.clone());
+        }
         Ok(generator)
     }
     /// The pipeline of level `stem` over its noise settings, with a mod's `terrain` in place of
@@ -4522,6 +4532,103 @@ mod tests {
                 "chunk {p:?}"
             );
         }
+    }
+
+    /// A chunk shaper's `keeps_piece` trims the structure starts: refused pieces are left out,
+    /// and a start whose first piece is refused goes.
+    #[test]
+    fn a_chunk_shaper_keeps_structures_out_of_its_shape() {
+        let root = std::env::var_os("HORIZON_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.3")
+            });
+        if !root.join("worldgen/world_presets.json").exists() {
+            eprintln!("skipping: no worldgen bundle at {}", root.display());
+            return;
+        }
+        let registry = Box::leak(Box::new(
+            crate::level::data::load_registry(&root).expect("registry"),
+        ));
+        let pipeline = || {
+            let data =
+                GeneratorData::load(&root.join("worldgen"), registry).expect("worldgen data");
+            let preset: Value =
+                serde_json::from_str(&data.world_presets["minecraft:normal"]).unwrap();
+            let generator_json = preset["dimensions"]["minecraft:overworld"]["generator"].clone();
+            let settings: Value =
+                serde_json::from_str(&data.settings[generator_json["settings"].as_str().unwrap()])
+                    .unwrap();
+            Arc::new(
+                Pipeline::new(
+                    data,
+                    12345,
+                    XoroshiroRandom::new(12345),
+                    &generator_json,
+                    &settings,
+                    true,
+                    Some((-64, 384)),
+                    None,
+                )
+                .expect("pipeline"),
+            )
+        };
+        #[derive(Debug)]
+        struct Below(i32);
+        impl horizon_core::chunk_shape::ChunkShaper for Below {
+            fn shape(
+                &self,
+                _: i32,
+                _: i32,
+                _: &mut dyn FnMut(horizon_core::chunk_shape::ShapedRun<'_>),
+            ) {
+            }
+            fn keeps_piece(&self, _: [i32; 3], max: [i32; 3]) -> bool {
+                max[2] <= self.0
+            }
+        }
+        let starts = |filter: Option<i32>| {
+            let pipeline = pipeline();
+            if let Some(z) = filter {
+                pipeline.set_piece_filter(Arc::new(Below(z)));
+            }
+            let generator = OverworldGenerator {
+                pipeline: pipeline.clone(),
+                noise_clamped: None,
+                chunk_shaper: None,
+            };
+            let mut worker = generator.worker();
+            pipeline.structure_starts(&mut worker.state, ChunkPos::new(11, -11)) // ancient city
+        };
+        let all = starts(None);
+        let city = all.first().expect("fixture must have a start");
+        let first = city.pieces[0].bounding_box();
+        let reach = city
+            .pieces
+            .iter()
+            .map(|p| p.bounding_box().max[2])
+            .max()
+            .unwrap();
+        assert!(
+            reach > first.max[2],
+            "fixture must reach past its first piece"
+        );
+        // Cut just past the first piece: it stays, the pieces beyond go.
+        let cut = starts(Some(first.max[2]));
+        let trimmed = cut
+            .iter()
+            .find(|s| s.name == city.name)
+            .expect("start kept");
+        assert!(trimmed.pieces.len() < city.pieces.len());
+        assert!(
+            trimmed
+                .pieces
+                .iter()
+                .all(|p| p.bounding_box().max[2] <= first.max[2])
+        );
+        // Cut before the first piece: the start goes.
+        let gone = starts(Some(first.max[2] - 1 - (first.max[2] - first.min[2])));
+        assert!(gone.iter().all(|s| s.name != city.name));
     }
 
     /// Equal concurrent misses share one biome volume and the same mutable
