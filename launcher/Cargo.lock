@@ -3057,13 +3057,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "horizon-engine-slots"
-version = "0.1.0"
-dependencies = [
- "horizon-mod-vocab",
-]
-
-[[package]]
 name = "horizon-friends"
 version = "0.1.0"
 dependencies = [
@@ -3477,7 +3470,6 @@ dependencies = [
  "flate2",
  "horizon-assets",
  "horizon-core",
- "horizon-engine-slots",
  "horizon-mod-api-macros",
  "horizon-threads",
  "indexmap",
