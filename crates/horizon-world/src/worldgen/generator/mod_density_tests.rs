@@ -116,7 +116,14 @@ impl ModDensityFunction for Step {
     fn sample(&self, [_, y, z]: [i32; 3], _: i64) -> f32 {
         (0.05 * (Self::top(z) - y as f32)).clamp(-100.0, 100.0)
     }
-    fn fill(&self, origin: [i32; 3], step: [i32; 3], count: [usize; 3], seed: i64, out: &mut [f32]) {
+    fn fill(
+        &self,
+        origin: [i32; 3],
+        step: [i32; 3],
+        count: [usize; 3],
+        seed: i64,
+        out: &mut [f32],
+    ) {
         let mut index = 0;
         for z in 0..count[2] as i32 {
             for x in 0..count[0] as i32 {
@@ -332,7 +339,11 @@ fn narrow_far_cells_keep_a_step_where_chunks_have_it() {
     let (_, mut worker) = ramp_world(&data, 5, "worldgen_test:step");
     let chunk = worker.generate_proto(ChunkPos::new(0, 0)).unwrap();
     for z in 0..16 {
-        assert_eq!(filled_top(&chunk, 3, z), Step::surface(z), "chunk fill at z {z}");
+        assert_eq!(
+            filled_top(&chunk, 3, z),
+            Step::surface(z),
+            "chunk fill at z {z}"
+        );
     }
     for width in [1, 2] {
         let side = 16 / width as usize;
