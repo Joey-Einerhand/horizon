@@ -3705,6 +3705,11 @@ impl Game<'_> {
 
     /// Keep the chunks around every guest loaded.
     pub(super) fn lan_update_streaming(&mut self) {
+        if let Some(host) = self.lan.as_mut()
+            && !host.hub.level_alias.same(self.world.chunks.alias())
+        {
+            host.hub.level_alias = self.world.chunks.alias().clone();
+        }
         let Some(host) = self.lan.as_ref() else {
             return;
         };

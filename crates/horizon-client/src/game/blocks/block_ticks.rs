@@ -22,6 +22,9 @@ impl Game<'_> {
         // An aliased level's ticks are kept at their stored positions.
         self.block_ticks
             .set_alias(self.world.chunks.alias().clone());
+        // Due ticks run at the alias the players are at (`Ticks::in_view`).
+        let viewers = self.alias_viewers();
+        self.block_ticks.set_viewers(viewers);
         // ServerChunkCache.tick: the tickets that time out.
         let world = &self.world;
         self.tickets
