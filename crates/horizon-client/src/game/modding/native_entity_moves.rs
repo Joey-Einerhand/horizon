@@ -409,6 +409,40 @@ impl Game<'_> {
     }
 }
 
+/// The blocks `mob` remembers, moved `offset` with it: its home, claimed bed and meeting bell, a
+/// copper golem's opened chest, the jukebox it dances to, the repellent it shuns, a bee's hive and
+/// flower, the bed a villager lies in and an allay's jukebox.
+fn shift_remembered(mob: &mut horizon_client::mobs::Mob, offset: [i32; 3]) {
+    let moved = |pos: &mut Option<[i32; 3]>| {
+        if let Some(pos) = pos {
+            for i in 0..3 {
+                pos[i] += offset[i];
+            }
+        }
+    };
+    let extra = &mut mob.extra;
+    for pos in [
+        &mut extra.home,
+        &mut extra.opened_chest,
+        &mut extra.bed,
+        &mut extra.meeting,
+        &mut extra.party_jukebox,
+        &mut extra.repellent,
+    ] {
+        moved(pos);
+    }
+    if let Some(bee) = extra.bee.as_mut() {
+        moved(&mut bee.hive);
+        moved(&mut bee.flower);
+    }
+    if let Some(villager) = extra.villager.as_mut() {
+        moved(&mut villager.sleeping_pos);
+    }
+    if let Some(allay) = extra.allay.as_mut() {
+        moved(&mut allay.jukebox);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -619,39 +653,5 @@ mod tests {
                 input["name"]
             );
         }
-    }
-}
-
-/// The blocks `mob` remembers, moved `offset` with it: its home, claimed bed and meeting bell, a
-/// copper golem's opened chest, the jukebox it dances to, the repellent it shuns, a bee's hive and
-/// flower, the bed a villager lies in and an allay's jukebox.
-fn shift_remembered(mob: &mut horizon_client::mobs::Mob, offset: [i32; 3]) {
-    let moved = |pos: &mut Option<[i32; 3]>| {
-        if let Some(pos) = pos {
-            for i in 0..3 {
-                pos[i] += offset[i];
-            }
-        }
-    };
-    let extra = &mut mob.extra;
-    for pos in [
-        &mut extra.home,
-        &mut extra.opened_chest,
-        &mut extra.bed,
-        &mut extra.meeting,
-        &mut extra.party_jukebox,
-        &mut extra.repellent,
-    ] {
-        moved(pos);
-    }
-    if let Some(bee) = extra.bee.as_mut() {
-        moved(&mut bee.hive);
-        moved(&mut bee.flower);
-    }
-    if let Some(villager) = extra.villager.as_mut() {
-        moved(&mut villager.sleeping_pos);
-    }
-    if let Some(allay) = extra.allay.as_mut() {
-        moved(&mut allay.jukebox);
     }
 }
