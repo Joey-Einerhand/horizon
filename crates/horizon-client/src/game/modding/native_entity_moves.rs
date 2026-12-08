@@ -65,7 +65,10 @@ impl Game<'_> {
             return false;
         }
         if let Target::Mob(id) = t
-            && self.mobs.iter().any(|m| m.id == id && m.extra.mount.is_some())
+            && self
+                .mobs
+                .iter()
+                .any(|m| m.id == id && m.extra.mount.is_some())
         {
             return false;
         }
@@ -87,7 +90,11 @@ impl Game<'_> {
                     if at.is_none() || at == root {
                         break;
                     }
-                    at = self.mobs.iter().find(|r| Some(r.id) == at).and_then(|r| r.extra.mount);
+                    at = self
+                        .mobs
+                        .iter()
+                        .find(|r| Some(r.id) == at)
+                        .and_then(|r| r.extra.mount);
                 }
                 at.is_some() && at == root
             })
@@ -509,13 +516,22 @@ mod tests {
         use horizon_core::geometry::Vec3;
 
         with_game(|game| {
-            let kind = |game: &super::Game<'_>, id: &str| {
-                game.res.mob_types().get(id).unwrap().clone()
-            };
-            let mut horse = Mob::new(20, kind(game, "minecraft:horse"), Vec3::new(0.5, 64.0, 0.5), 0.0);
+            let kind =
+                |game: &super::Game<'_>, id: &str| game.res.mob_types().get(id).unwrap().clone();
+            let mut horse = Mob::new(
+                20,
+                kind(game, "minecraft:horse"),
+                Vec3::new(0.5, 64.0, 0.5),
+                0.0,
+            );
             horse.extra.home = Some([2, 64, 2]);
             horse.extra.leash = Some(Holder::Knot([3, 64, 3]));
-            let mut rider = Mob::new(21, kind(game, "minecraft:zombie"), Vec3::new(0.5, 65.0, 0.5), 0.0);
+            let mut rider = Mob::new(
+                21,
+                kind(game, "minecraft:zombie"),
+                Vec3::new(0.5, 65.0, 0.5),
+                0.0,
+            );
             rider.extra.mount = Some(20);
             rider.extra.passenger = true;
             game.mobs.push(horse);
@@ -523,12 +539,18 @@ mod tests {
             let horse = game.entity(20).unwrap();
             let rider = game.entity(21).unwrap();
 
-            assert!(!game.entity_move_by(rider, [16, 0, 0]), "a rider moves with its vehicle");
+            assert!(
+                !game.entity_move_by(rider, [16, 0, 0]),
+                "a rider moves with its vehicle"
+            );
             assert!(game.entity_move_by(horse, [16, 0, -32]));
             assert_eq!(horse.position(game), Some([16.5, 64.0, -31.5]));
             let horse = game.mobs.iter().find(|m| m.id == 20).unwrap();
             assert_eq!(horse.extra.home, Some([18, 64, -30]));
-            assert!(matches!(horse.extra.leash, Some(Holder::Knot([19, 64, -29]))));
+            assert!(matches!(
+                horse.extra.leash,
+                Some(Holder::Knot([19, 64, -29]))
+            ));
             let rider = game.mobs.iter().find(|m| m.id == 21).unwrap();
             assert_eq!(rider.extra.mount, Some(20));
             assert!(game.entity_move_by(game.entity(20).unwrap(), [0, 0, 0]));
