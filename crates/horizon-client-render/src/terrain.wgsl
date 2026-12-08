@@ -46,22 +46,16 @@ struct Globals {
     // mirrored (its screen runs right to left), else 1; y the clip-space depth its clip plane's
     // entities come forward (`fs_entity_clipped`), 0 without one; z 1 with a clip plane.
     world_view: vec4<f32>,
-    // The world warp (gfx/world_warp.rs): x 1 with one, y its radius, z the eye's radius.
-    world_warp: vec4<f32>,
+    // The world warp (gfx/world_warp.rs `WorldWarp::uniform`): [0].x 1 with one, [1] its
+    // parameters.
+    world_warp: array<vec4<f32>, 2>,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
-// The world warp (gfx/world_warp.rs, `Globals.world_warp`): the bend a curved world, such as a
-// ringworld mod's, gives every camera-relative world position before the projection. A block
-// `p.x` blocks along X turns `p.x / y` radians about an axis `z` blocks above the camera. x 0
-// is no warp: the position comes back as it is.
+// The world warp (gfx/world_warp.rs, `Globals.world_warp`): the bend a mod gives every
+// camera-relative world position before the projection. Without one the position comes
+// back as it is.
 fn world_warp_point(p: vec3<f32>) -> vec3<f32> {
-    let w = globals.world_warp;
-    if w.x == 0.0 { return p; }
-    let a = p.x / w.y;
-    // The height w.z - (w.z - p.y)·cos a, written without the cancellation that loses p.y once
-    // the radius dwarfs it.
-    let h = sin(a * 0.5);
-    return vec3((w.z - p.y) * sin(a), 2.0 * w.z * h * h + p.y * cos(a), p.z);
+    return horizon_warp(p, globals.world_warp);
 }
 @group(0) @binding(1) var sprites: texture_2d_array<f32>;
 @group(0) @binding(2) var sprite_sampler: sampler;

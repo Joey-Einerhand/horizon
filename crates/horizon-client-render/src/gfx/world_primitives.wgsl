@@ -7,7 +7,7 @@ struct Globals {
     // The frame's size in pixels (line widths are in its pixels).
     viewport: vec4<f32>,
     // The world warp (`Globals.world_warp` of the world pass).
-    world_warp: vec4<f32>,
+    world_warp: array<vec4<f32>, 2>,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
@@ -22,20 +22,10 @@ struct QuadOut {
 }
 
 // `Vertex` (mesher.rs): position, atlas UV, layer, RGBA colour, light.
-// Primitives bend as the world they mark does: the world warp's bend (gfx/world_warp.rs; terrain.wgsl's `world_warp_point`).
-// x 0 is no warp.
-fn primitive_warp(p: vec3<f32>, w: vec4<f32>) -> vec3<f32> {
-    if w.x == 0.0 { return p; }
-    let a = p.x / w.y;
-    // The height w.z - (w.z - p.y)·cos a, written without the cancellation that loses p.y once
-    // the radius dwarfs it.
-    let h = sin(a * 0.5);
-    return vec3((w.z - p.y) * sin(a), 2.0 * w.z * h * h + p.y * cos(a), p.z);
-}
 @vertex fn vs_quad(@location(0) pos: vec3<f32>, @location(1) uv: vec2<f32>,
     @location(2) layer: u32, @location(3) color: vec4<f32>, @location(4) light: u32) -> QuadOut {
     var out: QuadOut;
-    out.clip = globals.view_proj * vec4(primitive_warp(pos, globals.world_warp), 1.0);
+    out.clip = globals.view_proj * vec4(horizon_warp(pos, globals.world_warp), 1.0);
     out.uv = uv;
     out.color = color;
     // Layer 6 is a beacon beam's: its v repeats inside the sprite, whose range rides in the
@@ -71,8 +61,8 @@ struct LineOut {
     out.color = argb.zyxw;
 
     let view_shrink = 1.0 - 1.0 / 256.0;
-    let p0 = globals.view_proj * vec4(primitive_warp(start, globals.world_warp) * view_shrink, 1.0);
-    let p1 = globals.view_proj * vec4(primitive_warp(end, globals.world_warp) * view_shrink, 1.0);
+    let p0 = globals.view_proj * vec4(horizon_warp(start, globals.world_warp) * view_shrink, 1.0);
+    let p1 = globals.view_proj * vec4(horizon_warp(end, globals.world_warp) * view_shrink, 1.0);
 
     // An end behind the camera has no screen position: cut the line where it reaches the
     // near plane (in clip space, so the cut is exact), and drop it when both ends are behind.

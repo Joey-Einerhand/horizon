@@ -18,7 +18,7 @@ struct Params {
     jittered: [[f32; 4]; 4],
     current: [[f32; 4]; 4],
     previous: [[f32; 4]; 4],
-    world_warp: [f32; 4],
+    world_warp: super::super::world_warp::WarpUniform,
     /// Where things were drawn last frame through a world warp (`WarpedMotion`).
     motion: WarpedMotion,
 }
@@ -62,6 +62,11 @@ pub(in crate::gfx) struct ObjectMotion {
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// motion.wgsl with the world warp's functions: motion is measured where things are drawn.
+fn shader() -> String {
+    super::super::world_warp::with_warp(include_str!("motion.wgsl"))
+}
+
 impl ObjectMotion {
     /// `atlas`: the entities' texture atlas; `None` leaves translucent items out.
     /// `new_runs`: also draw what has no last frame (new or reshaped tagged entities, and
@@ -73,7 +78,7 @@ impl ObjectMotion {
     ) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Frame generation motion"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("motion.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
         let attributes =
             wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Uint32];
@@ -216,7 +221,7 @@ impl ObjectMotion {
         jittered: Mat4,
         current: Mat4,
         previous: Mat4,
-        world_warp: [f32; 4],
+        world_warp: super::super::world_warp::WarpUniform,
         warped: WarpedMotion,
     ) {
         if self.target.as_ref().is_none_or(|t| t.0 != size) {
@@ -345,7 +350,7 @@ mod tests {
 
     #[test]
     fn shader_validates() {
-        let module = naga::front::wgsl::parse_str(include_str!("motion.wgsl")).unwrap();
+        let module = naga::front::wgsl::parse_str(&shader()).unwrap();
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::empty(),
@@ -531,7 +536,7 @@ mod tests {
                 projection,
                 projection,
                 projection,
-                [0.0; 4],
+                [[0.0; 4]; 2],
                 bytemuck::Zeroable::zeroed(),
             );
             let mut encoder = device.create_command_encoder(&Default::default());

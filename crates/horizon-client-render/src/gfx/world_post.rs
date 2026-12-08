@@ -210,11 +210,16 @@ impl LightKey {
     }
 }
 
+/// world_post.wgsl with the world warp's functions, which TAA reprojects through.
+fn shader() -> String {
+    super::world_warp::with_warp(include_str!("../world_post.wgsl"))
+}
+
 impl Post {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Horizon post"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../world_post.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Horizon post bindings"),

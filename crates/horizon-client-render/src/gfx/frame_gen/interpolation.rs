@@ -304,12 +304,18 @@ fn device_to_view(near: f32, far: f32, fov_y: f32, aspect: f32) -> [f32; 4] {
     [-q, q * f_min, aspect / cot_half_fov, 1.0 / cot_half_fov]
 }
 
+/// interpolation.wgsl with the world warp's functions, which the camera motion reprojects
+/// through.
+fn shader() -> String {
+    super::super::world_warp::with_warp(include_str!("interpolation.wgsl"))
+}
+
 impl Interpolation {
     /// For frames of `display` size; the render size may change between dispatches.
     pub fn new(device: &wgpu::Device, display: [u32; 2]) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Frame interpolation"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("interpolation.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(shader().into()),
         });
         let pipeline = |entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -655,7 +661,7 @@ mod tests {
 
     #[test]
     fn shader_validates() {
-        let module = naga::front::wgsl::parse_str(include_str!("interpolation.wgsl")).unwrap();
+        let module = naga::front::wgsl::parse_str(&shader()).unwrap();
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::empty(),

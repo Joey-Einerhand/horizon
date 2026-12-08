@@ -8382,10 +8382,19 @@ impl Game<'_> {
         })
     }
 
-    /// How this frame bends the world it draws (`gfx::WorldWarp`), seen from the camera at
-    /// `camera`: never, in vanilla. A mod whose world is curved, such as a ringworld, replaces
-    /// this with a `[[native.mixin]]`; culling and every world shader follow its answer.
-    fn frame_world_warp(&self, camera: glam::DVec3) -> Option<horizon_client::gfx::WorldWarp> {
+    /// The bend every world shader is built with (`gfx::world_warp::WarpShape`): none, in
+    /// vanilla. A mod whose world is drawn bent replaces this with a `[[native.mixin]]`; it is
+    /// asked once at start, before the first renderer (`mods::register_world_warp`).
+    pub(crate) fn world_warp_shape()
+    -> Option<&'static dyn horizon_client::gfx::world_warp::WarpShape> {
+        None
+    }
+
+    /// The parameters this frame bends the world with, seen from the camera at `camera`: the
+    /// installed shape's four (`gfx::WorldWarp::params`), or `None` for a flat frame. Never, in
+    /// vanilla. A mod that installs a shape replaces this with a `[[native.mixin]]`; culling and
+    /// every world shader follow its answer.
+    fn frame_world_warp(&self, camera: glam::DVec3) -> Option<[f32; 4]> {
         let _ = camera;
         None
     }
@@ -9021,6 +9030,7 @@ impl Game<'_> {
             None
         } else {
             self.frame_world_warp(camera)
+                .and_then(horizon_client::gfx::WorldWarp::installed)
         };
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.set_world_warp(world_warp);
