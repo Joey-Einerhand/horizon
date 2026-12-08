@@ -460,14 +460,7 @@ mod tests {
         }
     }
 
-    /// A stand-in alias: X repeats every `.0` chunks.
-    #[derive(Debug)]
-    struct RepeatX(i32);
-    impl horizon_core::chunk_alias::ChunkAlias for RepeatX {
-        fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
-            [cx.rem_euclid(self.0), cz]
-        }
-    }
+    use horizon_core::chunk_alias::RepeatX;
 
     /// On an aliased level a tick or block event scheduled at any alias of a position is the one
     /// stored there: scheduled at x 67 on a 64-block repeat, it is found at x 3 and at x -61.

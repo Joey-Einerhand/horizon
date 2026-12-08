@@ -1520,14 +1520,7 @@ pub(crate) mod tests {
         assert_grid_invariants(&map);
     }
 
-    /// A stand-in alias: X repeats every `.0` chunks.
-    #[derive(Debug)]
-    pub(crate) struct RepeatX(pub(crate) i32);
-    impl horizon_core::chunk_alias::ChunkAlias for RepeatX {
-        fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
-            [cx.rem_euclid(self.0), cz]
-        }
-    }
+    use horizon_core::chunk_alias::RepeatX;
     pub(crate) fn repeat_x(chunks: i32) -> LevelAlias {
         LevelAlias::new(Some(Arc::new(RepeatX(chunks))))
     }
