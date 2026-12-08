@@ -20,7 +20,8 @@ impl Game<'_> {
     ) -> Result<Option<usize>> {
         let mut laps = horizon_client::spans::laps();
         // An aliased level's ticks are kept at their stored positions.
-        self.block_ticks.set_alias(self.world.chunks.alias().clone());
+        self.block_ticks
+            .set_alias(self.world.chunks.alias().clone());
         // ServerChunkCache.tick: the tickets that time out.
         let world = &self.world;
         self.tickets
