@@ -945,6 +945,8 @@ pub struct Streaming {
     /// The level's chunk alias (`horizon_core::chunk_alias`), taken from its chunk map at each
     /// update: the areas are then moved to their stored chunks (`ChunkMap::canonical`).
     alias: LevelAlias,
+    /// `alias`, shared with far terrain's samplers (`lod_source`).
+    lod_alias: Arc<std::sync::Mutex<LevelAlias>>,
     /// The view distance around `center`; below 0, no area there (a dedicated
     /// server nobody is on).
     pub radius: i32,
@@ -1481,6 +1483,7 @@ pub struct WorkerContext {
     /// The client `BlockPart` answers the mesher reads (`Mesher::part_tables`); empty for none.
     pub part_tables: Arc<crate::mesher::part_tables::PartTables>,
 }
+mod alias_lod;
 mod bounded;
 mod dynamic_emission;
 mod queue_census;
@@ -1591,6 +1594,7 @@ impl Streaming {
             sequence: 0,
             center: (0, 0),
             alias: LevelAlias::default(),
+            lod_alias: Default::default(),
             radius: 8,
             forced: HashSet::new(),
             commanded: HashSet::new(),
@@ -1633,9 +1637,14 @@ impl Streaming {
             nearby_cooldown: Default::default(),
         }
     }
-    /// Shares generation resources, but gives distant work its own worker state.
+    /// Shares generation resources, but gives distant work its own worker state. Far terrain
+    /// from this level's generator and saves; with a chunk alias, asked of each column's stored
+    /// column (`alias_lod`).
     pub fn lod_source(&self) -> Arc<dyn LodSource> {
-        self.saves.clone()
+        Arc::new(alias_lod::AliasLodSource {
+            inner: self.saves.clone(),
+            alias: self.lod_alias.clone(),
+        })
     }
     /// Resource packs reloaded (`LevelExtractor.allChanged`): mesh with the new
     /// models and sprites, and rebuild every loaded section. Meshes in flight
@@ -2162,7 +2171,10 @@ impl Streaming {
 
     /// Start planning, yielding before any late-generated column is saved.
     pub fn begin_plan_update(&mut self, world: &mut World) -> PlanStep {
-        self.alias = world.chunks.alias().clone();
+        if !self.alias.same(world.chunks.alias()) {
+            self.alias = world.chunks.alias().clone();
+            *self.lod_alias.lock().unwrap_or_else(|e| e.into_inner()) = self.alias.clone();
+        }
         let mut hz_laps = crate::spans::laps();
         if self.paused {
             return PlanStep::Ready(StreamingUpdate {

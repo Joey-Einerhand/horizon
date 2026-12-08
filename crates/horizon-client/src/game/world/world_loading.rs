@@ -1282,6 +1282,9 @@ pub(super) fn make_streaming(
         if automatic_structures {
             inner.search_rings_behind();
         }
+        inner.set_alias(horizon_core::chunk_alias::LevelAlias::new(
+            super::chunk_alias::level_chunk_alias_for(dim.id(), seed),
+        ));
         keep_structure_references(&inner, world_root, dim, &save);
         locator = Some(inner.clone());
         Streaming::new(
@@ -1354,6 +1357,9 @@ pub(super) fn make_streaming(
                 register_sea_level(inner.sea_level());
                 let inner = Arc::new(inner);
                 inner.load_structure_mobs_behind();
+                inner.set_alias(horizon_core::chunk_alias::LevelAlias::new(
+                    super::chunk_alias::level_chunk_alias_for(dim.id(), seed),
+                ));
                 keep_structure_references(&inner, world_root, dim, &save);
                 locator = Some(inner.clone());
                 Streaming::new(
@@ -1433,6 +1439,9 @@ pub(super) fn make_streaming(
             }));
             inner.set_old_world(old);
         }
+        inner.set_alias(horizon_core::chunk_alias::LevelAlias::new(
+            super::chunk_alias::level_chunk_alias_for(dim.id(), seed),
+        ));
         keep_structure_references(&inner, world_root, dim, &save);
         locator = Some(inner.clone());
         Streaming::new(
