@@ -876,6 +876,7 @@ impl BlockEntities {
     }
     /// What a save of the block entity at `pos` may key its output on: a new
     /// value after every change, or chance of one (each `&mut` it lends).
+    /// `pos` is a stored position ([`Self::stored`]), as a save's keys are.
     pub fn revision(&self, pos: &Pos) -> Option<u64> {
         self.map.revision(pos)
     }
@@ -1043,7 +1044,8 @@ impl BlockEntities {
     pub fn release_broken(&mut self) {
         self.broken = None;
     }
-    /// The ticker registration of the block entity at `pos`.
+    /// The ticker registration of the block entity at `pos`, a stored position ([`Self::stored`]):
+    /// tickers are registered there.
     pub fn ticker_registration(&self, pos: &Pos) -> TickerRegistration {
         if let Some(&slot) = self.live.get(pos) {
             TickerRegistration::Live(slot)

@@ -865,6 +865,7 @@ impl World {
     /// without, as the tag it was loaded or set with carries it (Horizon's
     /// model holds no field for it).
     pub fn block_lock(&self, key: (i32, i32, i32)) -> Option<&horizon_core::nbt::Tag> {
+        let key = self.block_entities.stored(key);
         self.chunks
             .get_chunk(key.0 >> 4, key.2 >> 4)?
             .saved
@@ -879,6 +880,7 @@ impl World {
     /// Horizon keeps outside its model (`components`, `lock`, a container's
     /// name) survive on it for a save or a loot roll.
     pub fn block_entity_source(&self, key: (i32, i32, i32)) -> Option<&horizon_core::nbt::Tag> {
+        let key = self.block_entities.stored(key);
         self.chunks
             .get(&(key.0 >> 4, key.2 >> 4))?
             .saved
@@ -901,6 +903,7 @@ impl World {
         key: (i32, i32, i32),
         tag: &horizon_core::nbt::Tag,
     ) -> bool {
+        let key = self.block_entities.stored(key);
         self.update_block_entity_metadata(key, tag, true)
     }
 
@@ -1012,7 +1015,8 @@ impl World {
     }
     /// Run `f` on the keep-as-loaded data of the chunk holding `key`, put back
     /// for the next save (`block_entity_sources` is where Horizon restores the
-    /// block entity fields its model does not hold).
+    /// block entity fields its model does not hold). `key` is a stored position
+    /// ([`crate::block_entities::BlockEntities::stored`]): the extras are keyed by those, and `f` compares with it.
     pub fn with_chunk_extras(
         &mut self,
         key: (i32, i32, i32),
@@ -1162,6 +1166,23 @@ mod tests {
                 "x {x}"
             );
             assert_eq!(world.container_stack_limit(at), Some(10), "x {x}");
+        }
+        // A lock set at one copy locks every copy.
+        let mut lock = Compound::new();
+        lock.insert("lock".into(), Tag::Compound(Compound::new()));
+        world.set_block_lock((67, 70, 4), &Tag::Compound(lock));
+        for x in [3, 67, -61] {
+            assert!(world.block_lock((x, 70, 4)).is_some(), "lock at x {x}");
+        }
+        // So does a components map set at another.
+        let mut components = Compound::new();
+        let mut map = Compound::new();
+        map.insert("minecraft:custom_name".into(), Tag::String("Box".into()));
+        components.insert("components".into(), Tag::Compound(map));
+        assert!(world.set_block_entity_metadata((-61, 70, 4), &Tag::Compound(components)));
+        for x in [3, 67, -61] {
+            let source = world.block_entity_source((x, 70, 4)).expect("source");
+            assert!(source.get("components").is_some(), "components at x {x}");
         }
     }
 
