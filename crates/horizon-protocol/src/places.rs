@@ -2,11 +2,13 @@
 //!
 //! A server-side rewriter of a connection's outgoing packets (`connection::ClientboundRewriter`)
 //! moves what a packet points at without knowing each packet's layout: [`places_mut`] hands it
-//! every block, exact, chunk, section and sound position the packet carries.
+//! every block, exact, chunk, section, sound and border position the packet's own fields carry.
+//! Positions inside NBT or item components (a block entity's tag, a lodestone compass) are not
+//! fields of the packet and are not visited; a rewriter that needs them edits the packet itself.
 
 use crate::{
-    entity_data::{Particle, ParticleData, PositionSource},
-    packets::play::{Clientbound, PositionPath},
+    entity_data::{Particle, ParticleData, PositionSource, Value},
+    packets::play::{Clientbound, PositionPath, WaypointTarget},
 };
 
 /// `TeleportEntity`'s and `PlayerPosition`'s relative X, Y and Z flags (`Relative`).
@@ -23,6 +25,8 @@ pub enum Place<'a> {
     Chunk { x: &'a mut i32, z: &'a mut i32 },
     /// A chunk section, `[x, y, z]` in sections.
     Section(&'a mut [i32; 3]),
+    /// A position across the ground with no height: the world border's centre.
+    Ground { x: &'a mut f64, z: &'a mut f64 },
     /// A sound's position, in eighths of a block.
     Eighths {
         x: &'a mut i32,
@@ -69,6 +73,38 @@ pub fn places_mut(packet: &mut Clientbound, mut visit: impl FnMut(Place<'_>)) {
                 particle_places(&mut block.particle, &mut visit);
             }
         }
+        Clientbound::GameTestHighlightPos(p) => visit(Place::Block(&mut p.absolute)),
+        Clientbound::InitializeBorder(p) => visit(Place::Ground {
+            x: &mut p.center_x,
+            z: &mut p.center_z,
+        }),
+        Clientbound::Login(p) => {
+            if let Some(death) = &mut p.spawn.last_death {
+                visit(Place::Block(&mut death.pos));
+            }
+        }
+        Clientbound::Respawn(p) => {
+            if let Some(death) = &mut p.spawn.last_death {
+                visit(Place::Block(&mut death.pos));
+            }
+        }
+        Clientbound::SetBorderCenter(p) => visit(Place::Ground {
+            x: &mut p.x,
+            z: &mut p.z,
+        }),
+        Clientbound::SetEntityData(p) => {
+            for (_, _, value) in &mut p.values {
+                match value {
+                    Value::Pos(pos) | Value::OptPos(Some(pos)) => visit(Place::Block(pos)),
+                    _ => {}
+                }
+            }
+        }
+        Clientbound::TrackedWaypoint(p) => match &mut p.target {
+            WaypointTarget::Block(pos) => visit(Place::Block(pos)),
+            WaypointTarget::Chunk([x, z]) => visit(Place::Chunk { x, z }),
+            _ => {}
+        },
         Clientbound::ForgetLevelChunk(p) => {
             let [x, z] = &mut p.pos;
             visit(Place::Chunk { x, z });
@@ -142,6 +178,7 @@ mod tests {
                 Place::Chunk { x, .. } => *x += 1,
                 Place::Section(p) => p[0] += 1,
                 Place::Eighths { x, .. } => *x += 128,
+                Place::Ground { x, .. } => *x += 16.0,
                 Place::Path(steps) => steps.into_iter().for_each(|p| p[0] += 16.0),
             }
         });
@@ -175,6 +212,142 @@ mod tests {
         assert!(matches!(absolute, Clientbound::TeleportEntity(t) if t.position[0] == 17.0));
         let mut relative = Clientbound::TeleportEntity(teleport(1));
         assert_eq!(shift(&mut relative), 0);
+    }
+
+    /// Each packet's own places: sections, spawn and death positions, the border's centre,
+    /// waypoints, test highlights, entity data positions, biome chunks and an explosion's centre.
+    #[test]
+    fn every_packet_hands_out_its_own_places() {
+        use crate::packets::play::{
+            ChunkBiomeData, ChunksBiomes, GameTestHighlightPos, GlobalPos, Respawn,
+            SectionBlocksUpdate, SetBorderCenter, SetDefaultSpawnPosition, SetEntityData,
+            SpawnInfo, TrackedWaypoint, WaypointId,
+        };
+        let global = |pos| GlobalPos {
+            dimension: "minecraft:overworld".into(),
+            pos,
+        };
+        let mut section = Clientbound::SectionBlocksUpdate(SectionBlocksUpdate {
+            section: [1, 4, 2],
+            changes: vec![],
+        });
+        assert_eq!(shift(&mut section), 1);
+        assert!(matches!(section, Clientbound::SectionBlocksUpdate(s) if s.section == [2, 4, 2]));
+
+        let mut spawn = Clientbound::SetDefaultSpawnPosition(SetDefaultSpawnPosition {
+            pos: global([0, 64, 0]),
+            yaw: 0.0,
+            pitch: 0.0,
+        });
+        shift(&mut spawn);
+        assert!(
+            matches!(spawn, Clientbound::SetDefaultSpawnPosition(s) if s.pos.pos == [16, 64, 0])
+        );
+
+        let mut respawn = Clientbound::Respawn(Respawn {
+            spawn: SpawnInfo {
+                dimension_type: 0,
+                dimension: "minecraft:overworld".into(),
+                seed: 0,
+                game_type: 0,
+                previous_game_type: None,
+                debug: false,
+                flat: false,
+                last_death: Some(global([5, 70, 5])),
+                portal_cooldown: 0,
+                sea_level: 63,
+            },
+            keep: 0,
+        });
+        assert_eq!(shift(&mut respawn), 1);
+        assert!(matches!(&respawn, Clientbound::Respawn(r)
+            if r.spawn.last_death.as_ref().unwrap().pos == [21, 70, 5]));
+
+        let mut border = Clientbound::SetBorderCenter(SetBorderCenter { x: 0.5, z: 3.0 });
+        shift(&mut border);
+        assert!(matches!(border, Clientbound::SetBorderCenter(b) if b.x == 16.5 && b.z == 3.0));
+
+        let waypoint = |target| {
+            Clientbound::TrackedWaypoint(TrackedWaypoint {
+                operation: 0,
+                id: WaypointId::Uuid(1),
+                style: "minecraft:default".into(),
+                color: None,
+                target,
+            })
+        };
+        let mut block = waypoint(WaypointTarget::Block([1, 2, 3]));
+        shift(&mut block);
+        assert!(
+            matches!(block, Clientbound::TrackedWaypoint(w) if w.target == WaypointTarget::Block([17, 2, 3]))
+        );
+        let mut chunk = waypoint(WaypointTarget::Chunk([1, 2]));
+        shift(&mut chunk);
+        assert!(
+            matches!(chunk, Clientbound::TrackedWaypoint(w) if w.target == WaypointTarget::Chunk([2, 2]))
+        );
+        assert_eq!(shift(&mut waypoint(WaypointTarget::Azimuth(1.0))), 0);
+
+        let mut highlight = Clientbound::GameTestHighlightPos(GameTestHighlightPos {
+            absolute: [8, 64, 8],
+            relative: [1, 0, 1],
+        });
+        shift(&mut highlight);
+        assert!(matches!(highlight, Clientbound::GameTestHighlightPos(h)
+            if h.absolute == [24, 64, 8] && h.relative == [1, 0, 1]));
+
+        let mut data = Clientbound::SetEntityData(SetEntityData {
+            id: 1,
+            values: vec![
+                (8, 0, Value::Pos([1, 2, 3])),
+                (9, 0, Value::OptPos(Some([4, 5, 6]))),
+                (10, 0, Value::OptPos(None)),
+            ],
+        });
+        assert_eq!(shift(&mut data), 2);
+        assert!(matches!(&data, Clientbound::SetEntityData(d)
+            if d.values[0].2 == Value::Pos([17, 2, 3]) && d.values[1].2 == Value::OptPos(Some([20, 5, 6]))));
+
+        let mut biomes = Clientbound::ChunksBiomes(ChunksBiomes {
+            chunks: vec![
+                ChunkBiomeData {
+                    pos: [0, 0],
+                    buffer: vec![],
+                },
+                ChunkBiomeData {
+                    pos: [-1, 3],
+                    buffer: vec![],
+                },
+            ],
+        });
+        assert_eq!(shift(&mut biomes), 2);
+        assert!(matches!(&biomes, Clientbound::ChunksBiomes(b)
+            if b.chunks[0].pos == [1, 0] && b.chunks[1].pos == [0, 3]));
+
+        // An explosion's centre and its block particles' trail target; its knockback is a
+        // velocity, not a place.
+        let mut explode = Clientbound::Explode(crate::packets::play::Explode {
+            center: [1.0, 64.0, 1.0],
+            radius: 4.0,
+            block_count: 0,
+            knockback: Some([0.5, 0.0, 0.0]),
+            particle: Particle { id: 1, data: None },
+            sound: (1, None),
+            block_particles: vec![crate::packets::play::ExplosionParticle {
+                particle: Particle {
+                    id: 2,
+                    data: Some(ParticleData::Trail([2.0, 64.0, 2.0], 0, 20)),
+                },
+                scaling: 1.0,
+                speed: 1.0,
+                weight: 1,
+            }],
+            play_sound: true,
+        });
+        assert_eq!(shift(&mut explode), 2);
+        assert!(matches!(&explode, Clientbound::Explode(e)
+            if e.center == [17.0, 64.0, 1.0] && e.knockback == Some([0.5, 0.0, 0.0])
+                && e.block_particles[0].particle.data == Some(ParticleData::Trail([18.0, 64.0, 2.0], 0, 20))));
     }
 
     /// A trail's target and a vibration's block destination move with the particle; a vehicle

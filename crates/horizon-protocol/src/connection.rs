@@ -146,6 +146,9 @@ pub struct ConnWriter {
     older_client: Option<Arc<crate::adapter::ClientSession>>,
     /// Set on a server by a mod (`ClientboundRewriter`): what is sent is rewritten or dropped first.
     rewriter: Option<Arc<dyn ClientboundRewriter>>,
+    /// The payload codecs the rewriter decodes custom payloads with (registered channels may
+    /// exceed the discard cap an unregistered one has).
+    rewriter_codecs: Option<Arc<crate::packets::custom_payload::PayloadCodecs>>,
 }
 /// `InetAddress.getByName` under Java's default `java.net.preferIPv6Addresses=false`: IPv4
 /// addresses first, whatever order the system resolver gives (macOS lists IPv6 first). Vanilla
@@ -315,6 +318,7 @@ impl Connection {
                 adapter: None,
                 older_client: None,
                 rewriter: None,
+                rewriter_codecs: None,
             },
         })
     }
@@ -693,6 +697,7 @@ impl ConnWriter {
             adapter: None,
             older_client: None,
             rewriter: None,
+            rewriter_codecs: None,
         };
         std::mem::replace(self, placeholder)
     }
@@ -776,9 +781,15 @@ impl ConnWriter {
     pub fn for_client_is_plain(&self) -> bool {
         self.older_client.is_none() && self.rewriter.is_none()
     }
-    /// Rewrite what this connection sends with `rewriter` from now on (a server's play connection).
-    pub fn set_rewriter(&mut self, rewriter: Arc<dyn ClientboundRewriter>) {
+    /// Rewrite what this connection sends with `rewriter` from now on (a server's play connection),
+    /// decoding custom payloads with `codecs`, the connection's registered channels.
+    pub fn set_rewriter(
+        &mut self,
+        rewriter: Arc<dyn ClientboundRewriter>,
+        codecs: Option<Arc<crate::packets::custom_payload::PayloadCodecs>>,
+    ) {
         self.rewriter = Some(rewriter);
+        self.rewriter_codecs = codecs;
     }
     /// Prepared `contents` (a body already through [`Self::contents`], as a published payload is) as
     /// the rewriter leaves it: the same bytes when there is none or it doesn't want the packet,
@@ -796,10 +807,42 @@ impl ConnWriter {
             crate::frame::Body::Plain(start) => &contents[*start..],
             crate::frame::Body::Inflated(body) => &body[..],
         };
+        // A published body is already in an older client's numbering
+        // (`PlayerSender::body_for_client`): the rewriter reads it under this release's id, and what
+        // it makes goes back down. Published bodies are plugin messages, whose layout every release
+        // shares; only the id differs.
+        let pinned;
+        let body = match &self.older_client {
+            None => body,
+            Some(client) => {
+                let mut r = crate::buf::Reader::new(body);
+                let id = r.varint()?;
+                let Some(up) = client.version.clientbound_id(crate::State::Play, id) else {
+                    return Ok(Some(std::borrow::Cow::Borrowed(contents)));
+                };
+                let mut out = Vec::with_capacity(body.len() + 1);
+                crate::buf::write_varint(&mut out, up);
+                out.extend_from_slice(&body[body.len() - r.remaining()..]);
+                pinned = out;
+                &pinned[..]
+            }
+        };
         Ok(match self.rewritten(body)? {
             None => None,
             Some(std::borrow::Cow::Borrowed(_)) => Some(std::borrow::Cow::Borrowed(contents)),
             Some(std::borrow::Cow::Owned(packet)) => {
+                let packet = match &self.older_client {
+                    None => packet,
+                    Some(client) => {
+                        match client
+                            .version
+                            .clientbound_body_down(crate::State::Play, packet)
+                        {
+                            Some(packet) => packet,
+                            None => return Ok(None),
+                        }
+                    }
+                };
                 Some(std::borrow::Cow::Owned(self.contents(&packet)?))
             }
         })
@@ -815,13 +858,22 @@ impl ConnWriter {
         if !rewriter.wants(id) {
             return Ok(Some(std::borrow::Cow::Borrowed(body)));
         }
-        let mut packet = crate::packets::play::Clientbound::decode(
-            id,
-            &body[body.len() - reader.remaining()..],
-        )?;
-        Ok(rewriter
-            .rewrite(&mut packet)
-            .then(|| std::borrow::Cow::Owned(packet.encode())))
+        let payload = &body[body.len() - reader.remaining()..];
+        let mut packet = match &self.rewriter_codecs {
+            Some(codecs) => {
+                crate::packets::play::Clientbound::decode_with_payload_codecs(id, payload, codecs)?
+            }
+            None => crate::packets::play::Clientbound::decode(id, payload)?,
+        };
+        if !rewriter.rewrite(&mut packet) {
+            return Ok(None);
+        }
+        // What the rewriter made is checked as anything sent is.
+        let encoded = match &self.rewriter_codecs {
+            Some(codecs) => packet.try_encode_with_payload_codecs(codecs)?,
+            None => packet.try_encode()?,
+        };
+        Ok(Some(std::borrow::Cow::Owned(encoded)))
     }
     /// Send one packet body (VarInt id + payload).
     pub fn send(&mut self, body: &[u8]) -> Result<()> {
@@ -962,6 +1014,118 @@ mod tests {
         }
     }
 
+    /// A registered channel's payload past the discard cap of an unregistered one (1 MiB) reaches
+    /// the rewriter on the prepared path: it is decoded with the connection's codecs.
+    #[test]
+    fn a_rewriter_reads_a_large_registered_payload() {
+        use crate::packets::custom_payload::{
+            CustomPayload, PayloadCodecs, PayloadFlow, PayloadProtocol,
+        };
+        use crate::packets::play::Clientbound;
+        struct Mark;
+        impl ClientboundRewriter for Mark {
+            fn wants(&self, id: i32) -> bool {
+                id == crate::ids::play::clientbound::CUSTOM_PAYLOAD
+            }
+            fn rewrite(&self, packet: &mut Clientbound) -> bool {
+                if let Clientbound::CustomPayload(p) = packet {
+                    p.data.push(7);
+                }
+                true
+            }
+        }
+        let codecs = Arc::new(PayloadCodecs::from_channels([(
+            "test:big".into(),
+            PayloadProtocol::Play,
+            PayloadFlow::ToClient,
+        )]));
+        let size = crate::packets::custom_payload::CLIENTBOUND_LIMIT + 1;
+        let body = Clientbound::CustomPayload(CustomPayload {
+            channel: "test:big".into(),
+            data: vec![1; size],
+        })
+        .try_encode_with_payload_codecs(&codecs)
+        .unwrap();
+        let mut w = writer(false);
+        let prepared = w.contents(&body).unwrap();
+        // Without the codecs the payload is refused as an unregistered one would be.
+        w.set_rewriter(Arc::new(Mark), None);
+        assert!(w.rewritten_contents(&prepared).is_err());
+        w.set_rewriter(Arc::new(Mark), Some(codecs.clone()));
+        let out = w.rewritten_contents(&prepared).unwrap().unwrap();
+        let body = match crate::frame::body(
+            &out,
+            if w.memory { None } else { w.threshold },
+            &mut crate::frame::Inflater::default(),
+        )
+        .unwrap()
+        {
+            crate::frame::Body::Plain(start) => out[start..].to_vec(),
+            crate::frame::Body::Inflated(body) => body,
+        };
+        let mut r = crate::buf::Reader::new(&body);
+        let id = r.varint().unwrap();
+        let packet = Clientbound::decode_with_payload_codecs(
+            id,
+            &body[body.len() - r.remaining()..],
+            &codecs,
+        )
+        .unwrap();
+        assert!(matches!(packet, Clientbound::CustomPayload(p) if p.data.len() == size + 1));
+    }
+
+    /// A published body for an older client is in that client's numbering: the rewriter reads it
+    /// under this release's id and what it makes goes back down. 1.21.4 numbers custom_payload one
+    /// up from 26.3.
+    #[test]
+    fn a_rewriter_reads_an_older_clients_published_payload() {
+        use crate::packets::custom_payload::CustomPayload;
+        use crate::packets::play::Clientbound;
+        struct Mark;
+        impl ClientboundRewriter for Mark {
+            fn wants(&self, id: i32) -> bool {
+                id == crate::ids::play::clientbound::CUSTOM_PAYLOAD
+            }
+            fn rewrite(&self, packet: &mut Clientbound) -> bool {
+                if let Clientbound::CustomPayload(p) = packet {
+                    p.data.push(7);
+                }
+                true
+            }
+        }
+        let version = crate::adapter::ServerVersion::V1_21_4;
+        let body = Clientbound::CustomPayload(CustomPayload {
+            channel: "test:small".into(),
+            data: vec![1, 2],
+        })
+        .encode();
+        let down = version
+            .clientbound_body_down(crate::State::Play, body)
+            .unwrap();
+        let older_id = crate::buf::Reader::new(&down).varint().unwrap();
+        assert_ne!(older_id, crate::ids::play::clientbound::CUSTOM_PAYLOAD);
+        let mut w = writer(false);
+        w.older_client = Some(Arc::new(crate::adapter::ClientSession::new(version)));
+        w.set_rewriter(Arc::new(Mark), None);
+        let prepared = w.contents(&down).unwrap();
+        let out = w.rewritten_contents(&prepared).unwrap().unwrap();
+        let threshold = if w.memory { None } else { w.threshold };
+        let body = match crate::frame::body(&out, threshold, &mut crate::frame::Inflater::default())
+            .unwrap()
+        {
+            crate::frame::Body::Plain(start) => out[start..].to_vec(),
+            crate::frame::Body::Inflated(body) => body,
+        };
+        let mut r = crate::buf::Reader::new(&body);
+        assert_eq!(r.varint().unwrap(), older_id);
+        let packet = Clientbound::decode(
+            crate::ids::play::clientbound::CUSTOM_PAYLOAD,
+            &body[body.len() - r.remaining()..],
+        )
+        .unwrap();
+        assert!(matches!(packet, Clientbound::CustomPayload(p) if p.data == [1, 2, 7]));
+    }
+
     /// Prepared contents, compressed or not, go through the rewriter as a body does: rewritten,
     /// dropped, or the same bytes when it doesn't want them.
     #[test]
@@ -977,7 +1141,7 @@ mod tests {
             w.rewritten_contents(&center).unwrap(),
             Some(std::borrow::Cow::Borrowed(_))
         ));
-        w.set_rewriter(Arc::new(EastAndQuiet));
+        w.set_rewriter(Arc::new(EastAndQuiet), None);
         assert!(
             matches!(w.rewritten_contents(&center).unwrap(), Some(std::borrow::Cow::Borrowed(b)) if b == &center[..])
         );
@@ -1023,7 +1187,7 @@ mod tests {
         let mut w = writer(false);
         let center = Clientbound::SetChunkCacheCenter(SetChunkCacheCenter { x: 2, z: 3 }).encode();
         assert!(w.for_client_is_plain());
-        w.set_rewriter(Arc::new(EastAndQuiet));
+        w.set_rewriter(Arc::new(EastAndQuiet), None);
         assert!(!w.for_client_is_plain());
         let block = Clientbound::BlockUpdate(BlockUpdate {
             pos: [6, 64, 2],
@@ -1062,6 +1226,7 @@ mod tests {
             adapter: None,
             older_client: None,
             rewriter: None,
+            rewriter_codecs: None,
         }
     }
 

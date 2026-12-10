@@ -2502,7 +2502,10 @@ fn play(
     }
     let (socket, reader, mut writer) = c.detach();
     if let Some(rewriter) = rewriter {
-        writer.set_rewriter(rewriter);
+        writer.set_rewriter(
+            rewriter,
+            Some(Arc::new(shared.payload_local.codecs.clone())),
+        );
     }
     io_pool::adopt(socket, (reader, writer), outbox, session, READ_TIMEOUT);
 }
