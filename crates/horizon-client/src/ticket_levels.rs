@@ -880,11 +880,7 @@ impl ChunkTickets {
         let (view, simulation, _) = reach(s, false);
         // The nearest position naming this chunk, seen from where the ticket's position is
         // stored: the alias moves the neighbourhood with it (`ChunkAlias::stored`).
-        let far = s
-            .viewed
-            .iter()
-            .map(|area| area.radius)
-            .fold(view, i32::max);
+        let far = s.viewed.iter().map(|area| area.radius).fold(view, i32::max);
         let distance = |at: (i32, i32)| {
             let from = alias.chunk(at.0, at.1);
             let d = |c: (i32, i32)| c.0.abs_diff(from.0).max(c.1.abs_diff(from.1));
