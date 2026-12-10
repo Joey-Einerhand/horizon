@@ -678,8 +678,9 @@ impl VanillaTerrain {
             .clone();
         // The skip check locks per candidate: `locate_skipping` runs it here
         // on the calling thread, and a `dyn Fn` cannot carry a guard.
+        let alias = self.alias();
         let mut worker = self.generator.worker();
-        worker.set_alias(self.alias());
+        worker.set_alias(alias.clone());
         let found = worker.locate_skipping(names, from, radius, &|name, chunk| {
             // This session's references first: they grow as maps resolve.
             if self
@@ -710,7 +711,8 @@ impl VanillaTerrain {
             .unwrap_or_else(|e| e.into_inner())
             .entry(found.0.clone())
             .or_default()
-            .insert((found.1[0] >> 4, found.1[2] >> 4));
+            // By the start's stored chunk, as the skip check asks; the map keeps the image found.
+            .insert(alias.chunk(found.1[0] >> 4, found.1[2] >> 4));
         self.save_references();
         Some(found)
     }

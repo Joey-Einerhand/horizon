@@ -285,6 +285,18 @@ impl ProtoChunk {
                     }
                 }
             }
+            // A hanging entity's attachment moves with it (`block_pos`, or the old `TileX`/`TileZ`).
+            if let Some(horizon_core::nbt::Tag::IntArray(at)) = entity.get_mut(&"block_pos".into())
+                && at.len() == 3
+            {
+                at[0] += bx;
+                at[2] += bz;
+            }
+            for (key, by) in [("TileX", bx), ("TileZ", bz)] {
+                if let Some(horizon_core::nbt::Tag::Int(at)) = entity.get_mut(&key.into()) {
+                    *at += by;
+                }
+            }
         }
     }
     pub fn block_name(&self, x: i32, y: i32, z: i32) -> &str {

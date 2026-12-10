@@ -890,7 +890,19 @@ impl StructureState {
         let (cx, cz) = (from[0] >> 4, from[2] >> 4);
         let (sx, sz) = alias.chunk(cx, cz);
         let mut images = vec![(sx, sz)];
-        alias.aliases_near(sx, sz, radius.max(1) + 8, |image| images.push(image));
+        // `radius` counts placement sectors: the chunks they span, at the widest spacing.
+        let spacing = self
+            .possible_sets
+            .iter()
+            .filter_map(|&si| self.registry.sets[si].spacing())
+            .max()
+            .unwrap_or(1)
+            .max(1);
+        let reach = radius
+            .max(1)
+            .saturating_mul(spacing)
+            .saturating_add(spacing + 8);
+        alias.aliases_near(sx, sz, reach, |image| images.push(image));
         let mut best: Option<(i64, String, [i32; 3])> = None;
         for (ix, iz) in images {
             let shift = [(ix - cx) * 16, (iz - cz) * 16];

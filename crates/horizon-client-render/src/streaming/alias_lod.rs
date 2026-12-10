@@ -154,10 +154,22 @@ impl LodSampler for AliasSampler {
         self.inner.reduced_column(x - dx, z - dz, width)
     }
     fn grid(&mut self, x: i32, z: i32, stride: i32, side: usize) -> Vec<Column> {
-        // From the stored column of its first column: a grid over an aliased edge reads on past
-        // the stored chunks there, as the aliases continue.
-        let (dx, dz) = self.offset(x, z);
-        self.inner.grid(x - dx, z - dz, stride, side)
+        // One offset for the whole grid: asked at once. Across an aliased edge each column is read
+        // at its own stored column (the offset changes there).
+        let at = |i: usize| i as i32 * stride;
+        let first = self.offset(x, z);
+        if (0..side).all(|j| (0..side).all(|i| self.offset(x + at(i), z + at(j)) == first)) {
+            return self.inner.grid(x - first.0, z - first.1, stride, side);
+        }
+        let mut columns = Vec::with_capacity(side * side);
+        for j in 0..side {
+            for i in 0..side {
+                let (cx, cz) = (x + at(i), z + at(j));
+                let (dx, dz) = self.offset(cx, cz);
+                columns.push(self.inner.reduced_column(cx - dx, cz - dz, stride));
+            }
+        }
+        columns
     }
 }
 
@@ -230,11 +242,18 @@ mod tests {
         // Both aliases of (62, 3) asked for get it; (1, 0) is drawn where it was asked.
         assert_eq!(drawn, vec![(-2, 3), (1, 0), (62, 3)]);
 
-        sampler.grid(-1040, 16, 4, 16);
+        // A grid inside one repetition is asked at once, from its stored column.
+        sampler.grid(-1088, 16, 4, 16);
         sampler.sample(1030, 5);
+        // One across the edge: each column at its own stored column.
+        sampler.grid(-1040, 16, 4, 16);
         let log = log.lock().unwrap();
-        assert_eq!(log[1], "grid 1008 16 4 16");
+        assert_eq!(log[1], "grid 960 16 4 16");
         assert_eq!(log[2], "sample 6 5");
+        assert_eq!(log.len(), 3 + 16 * 16);
+        assert_eq!(log[3], "sample 1008 16");
+        // The fifth column is the first past the edge: stored column 0, not 1024.
+        assert_eq!(log[3 + 4], "sample 0 16");
     }
 
     #[test]
