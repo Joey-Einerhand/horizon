@@ -1967,7 +1967,7 @@ impl Game<'_> {
         let item_entries: HashMap<_, _> = self
             .dropped
             .iter()
-            .filter(|item| keys.contains(&chunk_of(item.position)))
+            .filter(|item| keys.contains(&self.world.chunks.canonical(chunk_of(item.position))))
             .map(|item| (item.join, item.section_order))
             .collect();
         {
