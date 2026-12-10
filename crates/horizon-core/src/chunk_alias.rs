@@ -4,15 +4,19 @@
 //! number of chunks: a block at any alias of a position is the block stored at the stored one.
 //! The level keeps each stored chunk once, and everything keyed by a position (chunks, blocks,
 //! block entities, scheduled ticks, block events) reads and writes it from any alias. A level
-//! whose X repeats is one alias; a torus or two linked regions are others. Vanilla levels have
-//! none, and every lookup then takes the path it always did.
+//! whose X repeats is one alias; a torus is another. An alias moves every chunk near a position
+//! with it, so code may map a place's centre and keep its neighbourhood: chunks that name the same
+//! stored chunk have neighbours that do too. Vanilla levels have none, and every lookup then takes
+//! the path it always did.
 
 use std::sync::Arc;
 
 /// Which stored chunk each chunk position of a level names.
 pub trait ChunkAlias: std::fmt::Debug + Send + Sync {
-    /// The stored chunk that chunk (`cx`, `cz`) names: itself, when it is stored. Pure, and
-    /// stored chunks name themselves (`stored(stored(c)) == stored(c)`).
+    /// The stored chunk that chunk (`cx`, `cz`) names: itself, when it is stored. Pure, stored
+    /// chunks name themselves (`stored(stored(c)) == stored(c)`), and the neighbourhood moves
+    /// along: `stored(c + d) == stored(stored(c) + d)` for every offset `d`. One chunk mapped
+    /// elsewhere on its own, or two regions linked at a seam, is not an alias.
     fn stored(&self, cx: i32, cz: i32) -> [i32; 2];
     /// Each other position naming stored chunk (`cx`, `cz`) within `reach` chunks (Chebyshev)
     /// of a stored chunk: where the stored chunks meet their aliases. Code that keeps what is near
@@ -68,8 +72,10 @@ impl LevelAlias {
         match &self.0 {
             None => (x, z),
             Some(alias) => {
+                // The stored chunk's corner plus the offset in the chunk: no intermediate that
+                // can overflow at the ends of the i32 range.
                 let [sx, sz] = alias.stored(x >> 4, z >> 4);
-                (x + ((sx - (x >> 4)) << 4), z + ((sz - (z >> 4)) << 4))
+                (sx.wrapping_shl(4) | (x & 15), sz.wrapping_shl(4) | (z & 15))
             }
         }
     }
@@ -84,10 +90,17 @@ impl ChunkAlias for RepeatX {
         [cx.rem_euclid(self.0), cz]
     }
     fn aliases_near(&self, cx: i32, cz: i32, reach: i32, out: &mut dyn FnMut([i32; 2])) {
-        for x in [cx - self.0, cx + self.0] {
-            if x >= -reach && x < self.0 + reach {
+        // Every x = cx + k·period in [-reach, period + reach), however many periods that spans.
+        let (period, low, high) = (self.0, -reach, self.0 + reach);
+        let mut x = cx + (low - cx).div_euclid(period) * period;
+        if x < low {
+            x += period;
+        }
+        while x < high {
+            if x != cx {
                 out([x, cz]);
             }
+            x += period;
         }
     }
 }
@@ -95,6 +108,15 @@ impl ChunkAlias for RepeatX {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A block at the ends of the i32 range maps without overflowing, flooring as below zero.
+    #[test]
+    fn a_block_at_the_ends_of_the_range_maps_to_its_stored_chunk() {
+        let alias = LevelAlias::new(Some(std::sync::Arc::new(RepeatX(4))));
+        assert_eq!(alias.block(i32::MIN, 0), (0, 0));
+        assert_eq!(alias.block(i32::MAX, -1), (63, -1));
+        assert_eq!(alias.block(-1, 5), (63, 5));
+    }
 
     #[test]
     fn no_alias_is_identity_and_blocks_move_by_their_chunks_offset() {
@@ -112,5 +134,9 @@ mod tests {
         ring.aliases_near(0, 5, 2, |at| near.push(at));
         ring.aliases_near(2, 5, 2, |at| near.push(at));
         assert_eq!(near, [(4, 5), (-2, 5)]);
+        // A reach past a whole period reaches more than one alias each way.
+        near.clear();
+        ring.aliases_near(0, 5, 5, |at| near.push(at));
+        assert_eq!(near, [(-4, 5), (4, 5), (8, 5)]);
     }
 }

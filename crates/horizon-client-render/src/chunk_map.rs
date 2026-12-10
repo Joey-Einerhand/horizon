@@ -587,10 +587,17 @@ impl ChunkMap {
             self.min_valid_revision = self.revision;
         }
     }
-    /// Whether the column at `key` and its eight neighbours are all resident.
+    /// Whether the column at `key` and its eight neighbours are all resident. With an alias the
+    /// count can't tell: two resident columns can name the same neighbour, so each of the nine
+    /// is looked up at the column it names.
     #[inline]
     pub fn surrounded(&self, key: Key) -> bool {
-        self.near.get(&self.canonical(key)) == Some(&9)
+        if !self.alias.is_some() {
+            return self.near.get(&key) == Some(&9);
+        }
+        (key.1 - 1..=key.1 + 1).all(|z| {
+            (key.0 - 1..=key.0 + 1).all(|x| self.columns.contains_key(&self.canonical((x, z))))
+        })
     }
     #[inline]
     pub fn has_fresh(&self) -> bool {
@@ -1089,6 +1096,27 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(ordered, expected);
         assert_eq!(ordered.len(), 3);
+    }
+
+    #[test]
+    fn surrounded_counts_each_neighbour_once_under_an_alias() {
+        // X repeats every 100 chunks: 0 0's west neighbour is stored at 99 0.
+        let mut map = ChunkMap::default();
+        map.set_alias(LevelAlias::new(Some(Arc::new(
+            horizon_core::chunk_alias::RepeatX(100),
+        ))));
+        for z in -1..=1 {
+            for x in [99, 0, 1] {
+                map.insert((x, z), Arc::new(Chunk::empty(x, z)));
+            }
+        }
+        assert!(map.surrounded((0, 0)));
+        // 98 0 neighbours 99 0 too: still the same nine columns around 0 0.
+        map.insert((98, 0), Arc::new(Chunk::empty(98, 0)));
+        assert!(map.surrounded((0, 0)));
+        // One real neighbour gone: no longer surrounded, whatever else names 0 0.
+        map.remove(&(1, 0));
+        assert!(!map.surrounded((0, 0)));
     }
 
     #[test]
