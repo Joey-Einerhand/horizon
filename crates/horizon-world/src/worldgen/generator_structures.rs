@@ -794,9 +794,9 @@ impl StructureState {
             })
             .collect::<Vec<_>>();
         // Saved starts stay whole: their blocks are in the saved chunks already, and neighbours
-        // still need every piece of them. Only new starts are trimmed to the shaper.
-        let saved_count = saved.len();
-        let mut starts = create_starts_with_saved(
+        // still need every piece of them. Only new starts are trimmed to the shaper, each as it
+        // is made, so the saved ones are told apart by origin rather than by place in the list.
+        let starts = create_starts_with_saved(
             &self.registry,
             &self.resources,
             &self.bindings,
@@ -805,10 +805,8 @@ impl StructureState {
             rings,
             chunk,
             saved,
+            |start| self.trimmed(vec![start]).pop(),
         );
-        let saved = starts.split_off(starts.len() - saved_count);
-        let mut starts = self.trimmed(starts);
-        starts.extend(saved);
         let starts: Starts = Arc::new(starts.into_iter().map(Arc::new).collect());
         Some(self.starts.insert_first((chunk.x, chunk.z), starts))
     }

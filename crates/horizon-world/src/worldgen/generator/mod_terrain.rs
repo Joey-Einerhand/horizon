@@ -334,8 +334,6 @@ mod tests {
         }
     }
 
-    /// A carver cuts the mod's stone at seed 12345, the aquifer of the Overworld's noise filling
-    /// it below sea level; the top stays the mod's stone without the surface.
     /// A chunk shaper's runs land in the finished chunk, cut to it, over what generated there.
     #[test]
     #[ignore = "daily"]
@@ -395,6 +393,8 @@ mod tests {
         assert_eq!(chunk.block_name(4, 60, 5), "minecraft:stone");
     }
 
+    /// A carver cuts the mod's stone at seed 12345, the aquifer of the Overworld's noise filling
+    /// it below sea level; the top stays the mod's stone without the surface.
     #[test]
     #[ignore = "daily"]
     fn the_carvers_cut_the_mods_terrain() {

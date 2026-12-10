@@ -1156,10 +1156,14 @@ pub fn create_starts(
         rings,
         chunk,
         Vec::new(),
+        Some,
     )
 }
 /// Saved starts replace generation of their placement set; all other sets retain their
-/// usual placement checks, weighted choices and generation fallback.
+/// usual placement checks, weighted choices and generation fallback. Each newly generated start
+/// passes through `new_start` (a chunk shaper's trim) before it joins the list; saved starts
+/// never do, wherever they fall in the set order.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_starts_with_saved(
     registry: &StructureRegistry,
     resources: &StructureResources,
@@ -1169,6 +1173,7 @@ pub(crate) fn create_starts_with_saved(
     rings: &Rings,
     chunk: ChunkPos,
     mut saved: Vec<StructureStart>,
+    new_start: impl Fn(StructureStart) -> Option<StructureStart>,
 ) -> Vec<StructureStart> {
     let seed = context.seed();
     let mut starts = Vec::new();
@@ -1207,7 +1212,7 @@ pub(crate) fn create_starts_with_saved(
                 chunk,
                 false,
             ) {
-                starts.push(start);
+                starts.extend(new_start(start));
             }
             continue;
         }
@@ -1222,7 +1227,7 @@ pub(crate) fn create_starts_with_saved(
             if let Some(start) = try_generate(
                 registry, resources, bindings, context, selected.0, chunk, false,
             ) {
-                starts.push(start);
+                starts.extend(new_start(start));
                 break;
             }
             options.remove(index);

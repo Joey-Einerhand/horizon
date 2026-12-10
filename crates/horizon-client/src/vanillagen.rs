@@ -989,7 +989,9 @@ impl ChunkGenerator for VanillaTerrain {
         if self.mod_terrain {
             return None;
         }
-        Some(self.client_surface(worker.surface_sample(x, z)?))
+        // A mod's shape is on the finished chunks, so it is on their surface too.
+        let sample = worker.surface_sample(x, z)?;
+        Some(self.client_surface(self.generator.shaped_surface(x, z, sample)?))
     }
     /// The structure starts a saved chunk references, as vanilla reads them
     /// with the chunk: read from the owning chunk's save (or regenerated for

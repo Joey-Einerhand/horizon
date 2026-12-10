@@ -3073,6 +3073,73 @@ impl OverworldGenerator {
     pub fn chunk_shaper(&self) -> Option<&Arc<dyn horizon_core::chunk_shape::ChunkShaper>> {
         self.chunk_shaper.as_ref()
     }
+    /// `sample` (column `x`, `z` as [`GeneratorWorker::surface_sample`] read it) with the chunk
+    /// shaper's runs laid over it, as the finished chunk has them: the highest solid block is the
+    /// surface and fluid over it the water. `None` when the shaped column holds no solid block.
+    /// Where a run of air cuts into the ground, the ground it bares below is taken to be of the
+    /// generator's surface block: the sample says nothing of the blocks under its surface.
+    pub fn shaped_surface(&self, x: i32, z: i32, sample: SurfaceSample) -> Option<SurfaceSample> {
+        let Some(shaper) = &self.chunk_shaper else {
+            return Some(sample);
+        };
+        let data = self.data();
+        let mut runs = Vec::new();
+        shaper.shape(x >> 4, z >> 4, &mut |run| {
+            if run.x == x
+                && run.z == z
+                && let Some(state) = data.registry.default_state(run.block)
+            {
+                let top = (i64::from(run.y) + i64::from(run.height)).min(i64::from(i32::MAX));
+                runs.push((run.y, top as i32, state));
+            }
+        });
+        if runs.is_empty() {
+            return Some(sample);
+        }
+        let air = data
+            .registry
+            .default_state("minecraft:air")
+            .unwrap_or(BlockStateId(0));
+        // Later runs go over earlier ones; below them, the generator's column.
+        let block = |y: i32| {
+            if let Some(&(_, _, state)) = runs.iter().rev().find(|(b, t, _)| (*b..*t).contains(&y))
+            {
+                return state;
+            }
+            match sample.water {
+                _ if y < sample.height => sample.state,
+                Some((top, water)) if y < top => water,
+                _ => air,
+            }
+        };
+        // The column is the same block between these heights: runs' ends and the sample's tops.
+        let mut tops: Vec<i32> = runs.iter().flat_map(|&(b, t, _)| [t, b]).collect();
+        tops.push(sample.height);
+        tops.extend(sample.water.map(|(top, _)| top));
+        tops.sort_unstable_by(|a, b| b.cmp(a));
+        tops.dedup();
+        // Nothing stands below the level's floor.
+        let (bottom, _) = self.pipeline.level();
+        let mut water = None;
+        for top in tops.into_iter().filter(|&top| top > bottom) {
+            let state = block(top.saturating_sub(1));
+            let properties = data.states.get(state);
+            if properties.is_air() {
+                // Fluid over air holds no surface under it.
+                water = None;
+            } else if properties.has_fluid() {
+                water.get_or_insert((top, state));
+            } else {
+                return Some(SurfaceSample {
+                    height: top,
+                    state,
+                    water,
+                    biome: sample.biome,
+                });
+            }
+        }
+        None
+    }
     /// The structure starts a chunk owns when they are cached already, else None: no save is
     /// read and nothing is built, for reads that may load no chunk.
     pub fn cached_structure_starts(
@@ -4783,6 +4850,133 @@ mod tests {
         // Cut before the first piece: the start goes.
         let gone = starts(Some(first.max[2] - 1 - (first.max[2] - first.min[2])));
         assert!(gone.iter().all(|s| s.name != city.name));
+
+        // A saved start stays whole wherever it falls among the chunk's starts: here the
+        // ancient city, whose set comes first, is saved in a chunk that generates a start of a
+        // later set, and a shaper that refuses every piece leaves the saved start alone and
+        // drops the new one.
+        let search = pipeline();
+        let mut searcher = OverworldGenerator {
+            pipeline: search.clone(),
+            noise_clamped: None,
+            chunk_shaper: None,
+        }
+        .worker();
+        let (chunk, new) = (0..64)
+            .flat_map(|i| (0..64).map(move |j| ChunkPos::new(i - 32, j - 32)))
+            .find_map(|chunk| {
+                let found = search.structure_starts(&mut searcher.state, chunk);
+                let new = found.first()?.clone();
+                (found.len() == 1 && new.name != city.name).then_some((chunk, new))
+            })
+            .expect("a chunk with a start");
+        // The city's saved tag, as if this chunk owned it (its pieces stay where they are).
+        let saved = {
+            let mut tag = city.save().unwrap();
+            if let horizon_core::nbt::Tag::Compound(map) = &mut tag {
+                map.insert("ChunkX".into(), horizon_core::nbt::Tag::Int(chunk.x));
+                map.insert("ChunkZ".into(), horizon_core::nbt::Tag::Int(chunk.z));
+            }
+            let mut tags = horizon_core::nbt::Compound::new();
+            tags.insert(city.name.as_str().into(), tag);
+            tags
+        };
+        let tags = saved.clone();
+        let filtered = pipeline();
+        filtered.set_saved_starts(Arc::new(move |pos| (pos == chunk).then(|| tags.clone())));
+        let generator = OverworldGenerator {
+            pipeline: filtered.clone(),
+            noise_clamped: None,
+            chunk_shaper: None,
+        };
+        // Without a shaper both are there, the saved one first.
+        let got = filtered.structure_starts(&mut generator.worker().state, chunk);
+        let names: Vec<_> = got.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, [city.name.as_str(), new.name.as_str()]);
+        let filtered = pipeline();
+        let tags = saved;
+        filtered.set_saved_starts(Arc::new(move |pos| (pos == chunk).then(|| tags.clone())));
+        filtered.set_piece_filter(Arc::new(Below(i32::MIN)));
+        let generator = OverworldGenerator {
+            pipeline: filtered.clone(),
+            noise_clamped: None,
+            chunk_shaper: None,
+        };
+        let got = filtered.structure_starts(&mut generator.worker().state, chunk);
+        let names: Vec<_> = got.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, [city.name.as_str()], "new {} trimmed", new.name);
+        assert_eq!(
+            got[0].pieces.len(),
+            city.pieces.len(),
+            "the saved start keeps every piece"
+        );
+
+        // A column's sampled surface carries the shaper's runs, as the finished chunk does.
+        #[derive(Debug)]
+        struct Columns;
+        impl horizon_core::chunk_shape::ChunkShaper for Columns {
+            fn shape(
+                &self,
+                cx: i32,
+                cz: i32,
+                fill: &mut dyn FnMut(horizon_core::chunk_shape::ShapedRun<'_>),
+            ) {
+                use horizon_core::chunk_shape::ShapedRun;
+                if (cx, cz) != (0, 0) {
+                    return;
+                }
+                let run = |x, y, height, block| ShapedRun {
+                    x,
+                    z: 0,
+                    y,
+                    height,
+                    block,
+                };
+                // x 0: cleared, then a stone block from 10 to 20.
+                fill(run(0, -64, 448, "minecraft:air"));
+                fill(run(0, 10, 10, "minecraft:stone"));
+                // x 1: cleared, then water from 30 to 40 over a stone floor at 29.
+                fill(run(1, -64, 448, "minecraft:air"));
+                fill(run(1, 29, 1, "minecraft:stone"));
+                fill(run(1, 30, 10, "minecraft:water"));
+                // x 3: nothing left.
+                fill(run(3, -64, 448, "minecraft:air"));
+            }
+            fn keeps_piece(&self, _: [i32; 3], _: [i32; 3]) -> bool {
+                true
+            }
+        }
+        let pipeline = pipeline();
+        let generator = OverworldGenerator {
+            pipeline: pipeline.clone(),
+            noise_clamped: None,
+            chunk_shaper: Some(Arc::new(Columns)),
+        };
+        let mut worker = generator.worker();
+        let registry = generator.data().registry;
+        let state = |name| registry.default_state(name).unwrap();
+        let shaped = |worker: &mut GeneratorWorker, x| {
+            let sample = worker.surface_sample(x, 0).expect("generated surface");
+            generator.shaped_surface(x, 0, sample)
+        };
+        let stone = shaped(&mut worker, 0).expect("a stone surface");
+        assert_eq!(
+            (stone.height, stone.state, stone.water),
+            (20, state("minecraft:stone"), None)
+        );
+        let sea = shaped(&mut worker, 1).expect("a floor under water");
+        assert_eq!((sea.height, sea.state), (30, state("minecraft:stone")));
+        assert_eq!(sea.water, Some((40, state("minecraft:water"))));
+        let plain = worker.surface_sample(2, 0).unwrap();
+        let kept = shaped(&mut worker, 2).unwrap();
+        assert_eq!(
+            (kept.height, kept.state, kept.water),
+            (plain.height, plain.state, plain.water)
+        );
+        assert!(
+            shaped(&mut worker, 3).is_none(),
+            "an emptied column has no surface"
+        );
     }
 
     /// Equal concurrent misses share one biome volume and the same mutable
