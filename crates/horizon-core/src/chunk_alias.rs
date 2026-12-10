@@ -83,8 +83,12 @@ impl LevelAlias {
         let (cx, cz) = (x >> 4, z >> 4);
         let [sx, sz] = alias.stored(cx, cz);
         let mut best: Option<(f64, i32, i32)> = None;
+        // The chunk whose centre is nearest the point moved by the block's place in its chunk is
+        // the one whose copy of the block is nearest the point.
+        let local = |b: i32| f64::from(b & 15) + 0.5 - 8.0;
+        let (ox, oz) = (local(x), local(z));
         for &point in near {
-            let [ix, iz] = alias.nearest(sx, sz, point);
+            let [ix, iz] = alias.nearest(sx, sz, [point[0] - ox, point[1] - oz]);
             let (bx, bz) = (x + ((ix - cx) << 4), z + ((iz - cz) << 4));
             let (dx, dz) = (
                 f64::from(bx) + 0.5 - point[0],
@@ -193,6 +197,9 @@ mod tests {
             (100, 7)
         );
         assert_eq!(ring.nearest_block(100, 7, &[]), (100, 7));
+        // By the block, not its chunk's centre: block 64 is nearer 35 than block 0 is.
+        let small = LevelAlias::new(Some(Arc::new(RepeatX(4))));
+        assert_eq!(small.nearest_block(0, 0, &[[35.0, 0.5]]), (64, 0));
         assert_eq!(
             LevelAlias::NONE.nearest_block(100, 7, &[[1124.5, 0.0]]),
             (100, 7)
