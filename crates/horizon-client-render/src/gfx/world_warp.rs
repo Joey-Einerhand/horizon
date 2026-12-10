@@ -48,6 +48,10 @@ pub trait WarpShape: Send + Sync + 'static {
 static SHAPE: OnceLock<&'static dyn WarpShape> = OnceLock::new();
 /// Whether a world shader has been built, after which a shape comes too late.
 static BUILT: AtomicBool = AtomicBool::new(false);
+/// Held while [`install`] checks [`BUILT`] and sets [`SHAPE`], and while [`with_warp`] marks a
+/// build and reads the shape: an install racing a first build either lands before it or is
+/// refused, never between.
+static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Why [`install`] refused a shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +78,9 @@ impl std::fmt::Display for InstallError {
 /// Install the mod's shape, once, before the first world shader is built.
 pub fn install(shape: &'static dyn WarpShape) -> Result<(), InstallError> {
     check_shader(shape.shader()).map_err(InstallError::Shader)?;
+    let _gate = GATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if SHAPE.get().is_some() {
         return Err(InstallError::Installed);
     }
@@ -117,8 +124,14 @@ static SPLICED: OnceLock<String> = OnceLock::new();
 /// installed shape's WGSL (or the identity). Every world shader is built through this, once per
 /// module.
 pub fn with_warp(source: &str) -> String {
-    BUILT.store(true, Ordering::Release);
-    let shape = match installed() {
+    let installed = {
+        let _gate = GATE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        BUILT.store(true, Ordering::Release);
+        installed()
+    };
+    let shape = match installed {
         Some(shape) => SPLICED.get_or_init(|| spliced(shape.shader())).as_str(),
         None => IDENTITY_SPLICED,
     };
@@ -205,6 +218,9 @@ pub fn check_shader(wgsl: &str) -> Result<(), String> {
     }
     if !module.entry_points.is_empty() {
         return Err("it declares an entry point".into());
+    }
+    if !module.overrides.is_empty() {
+        return Err("it declares a pipeline-overridable constant".into());
     }
     let names = module
         .functions
@@ -707,6 +723,10 @@ struct Io { warp: array<vec4<f32>, 2>, flat: array<vec4<f32>, 2>, points: array<
                 "{IDENTITY}@vertex fn main() -> @builtin(position) vec4<f32> {{ return vec4(0.0); }}"
             ),
             "entry point",
+        );
+        refused(
+            &format!("{IDENTITY}override bend: f32 = 1.0;"),
+            "overridable",
         );
         refused(&format!("{IDENTITY}fn horizon_mine() {{}}"), "horizon_");
         refused(

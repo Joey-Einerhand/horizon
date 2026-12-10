@@ -24,12 +24,13 @@ Two `[[native.mixin]]` rows wire the shape in:
 - `horizon_client::game::Game<'_>::frame_world_warp(camera)` returns the frame's four parameters, or `None` for a
   flat frame. The game asks every frame. The parameters reach each of the shape's functions on the GPU and the CPU.
 
-The shader may define helper functions and constants. A binding, a global variable, an entry point or a name
-starting `horizon_` is refused, and the world is then drawn flat; the log names the reason. Every name the shader
-declares is renamed `horizon_shape_<name>` when the renderer splices it in, so a shader pack's names never meet
-the shape's.
+The shader may define helper functions and constants. A binding, a global variable, an entry point, a
+pipeline-overridable constant (`override`) or a name starting `horizon_` is refused, and the world is then drawn
+flat; the log names the reason. Every name the shader declares is renamed `horizon_shape_<name>` when the renderer
+splices it in, so a shader pack's names never meet the shape's.
 
 What bends: terrain, fluids, entities, clouds, rain, snow, lightning, particles, block outlines, the world border,
 mods' world primitives, and the camera motion that TAA and frame generation reproject through. The sky box, sun,
 moon and stars stay flat. Under a warp, GPU culling, box occlusion and mesh-shader terrain are off, and back faces
-are kept: the CPU culls each box by its envelope instead.
+are kept: the CPU culls each box by its envelope instead, for the shadow pass as for the view. A render capture
+replays its frame flat: the capture keeps no warp.
