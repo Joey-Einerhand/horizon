@@ -87,15 +87,20 @@ impl ModDensityFunction for RampFunction {
     }
 }
 
-/// A wall: `0.05 × (top − y)` with `top` 150.5 where `z <= 1` and 70.5 past it, a step a far lattice
-/// 4 blocks apart can't hold. Linear in y, so only the lattice's X/Z blending can move a surface.
-struct Step;
+/// A wall: `0.05 × (top − y)` with `top` at `high` where `z <= 1` and 70.5 past it, a step a far
+/// lattice 4 blocks apart can't hold. Linear in y, so only the lattice's X/Z blending can move a
+/// surface. `worldgen_test:step` is 80 blocks high, `worldgen_test:low_step` 16, the lowest step
+/// whose lattice corners already differ by two layers.
+#[derive(Clone, Copy)]
+struct Step {
+    high: f32,
+}
 impl Step {
-    fn top(z: i32) -> f32 {
-        if z <= 1 { 150.5 } else { 70.5 }
+    fn top(self, z: i32) -> f32 {
+        if z <= 1 { self.high } else { 70.5 }
     }
-    fn surface(z: i32) -> i32 {
-        Self::top(z).floor() as i32 + 1
+    fn surface(self, z: i32) -> i32 {
+        self.top(z).floor() as i32 + 1
     }
 }
 impl ModDensityFunctionType for Step {
@@ -103,7 +108,7 @@ impl ModDensityFunctionType for Step {
         "worldgen_test"
     }
     fn decode(&self, _: &str) -> Result<Arc<dyn ModDensityFunction>, String> {
-        Ok(Arc::new(Step))
+        Ok(Arc::new(*self))
     }
 }
 impl ModDensityFunction for Step {
@@ -114,7 +119,7 @@ impl ModDensityFunction for Step {
         true
     }
     fn sample(&self, [_, y, z]: [i32; 3], _: i64) -> f32 {
-        (0.05 * (Self::top(z) - y as f32)).clamp(-100.0, 100.0)
+        (0.05 * (self.top(z) - y as f32)).clamp(-100.0, 100.0)
     }
     fn fill(
         &self,
@@ -215,7 +220,14 @@ fn install() {
             }) as _,
         ),
         ("worldgen_test:flat".to_owned(), Arc::new(Flat) as _),
-        ("worldgen_test:step".to_owned(), Arc::new(Step) as _),
+        (
+            "worldgen_test:step".to_owned(),
+            Arc::new(Step { high: 150.5 }) as _,
+        ),
+        (
+            "worldgen_test:low_step".to_owned(),
+            Arc::new(Step { high: 86.5 }) as _,
+        ),
         ("worldgen_test:panics".to_owned(), Arc::new(Panics) as _),
     ]));
 }
@@ -330,19 +342,29 @@ fn chunk_fill_far_terrain_and_structure_height_read_the_mods_density() {
 }
 
 /// Far tiles one and two blocks a cell put a step's surface where chunk fill does, column for
-/// column: blended across a lattice 4 blocks apart, the wall at z <= 1 lost its edge.
+/// column: blended across a lattice 4 blocks apart, the wall at z <= 1 lost its edge. Both the
+/// 80-block wall and the 16-block one, whose lattice corners differ by exactly two layers.
 #[test]
 fn narrow_far_cells_keep_a_step_where_chunks_have_it() {
     install();
     let Some(root) = resources() else { return };
     let data = data(&root);
-    let (_, mut worker) = ramp_world(&data, 5, "worldgen_test:step");
+    for (kind, step) in [
+        ("worldgen_test:step", Step { high: 150.5 }),
+        ("worldgen_test:low_step", Step { high: 86.5 }),
+    ] {
+        far_cells_keep_the_step(&data, kind, step);
+    }
+}
+
+fn far_cells_keep_the_step(data: &Arc<GeneratorData>, kind: &str, step: Step) {
+    let (_, mut worker) = ramp_world(data, 5, kind);
     let chunk = worker.generate_proto(ChunkPos::new(0, 0)).unwrap();
     for z in 0..16 {
         assert_eq!(
             filled_top(&chunk, 3, z),
-            Step::surface(z),
-            "chunk fill at z {z}"
+            step.surface(z),
+            "{kind}: chunk fill at z {z}"
         );
     }
     for width in [1, 2] {
@@ -353,7 +375,7 @@ fn narrow_far_cells_keep_a_step_where_chunks_have_it() {
             assert_eq!(
                 sample.unwrap().height,
                 filled_top(&chunk, x, z),
-                "far terrain {width} blocks a cell at {x} {z}"
+                "{kind}: far terrain {width} blocks a cell at {x} {z}"
             );
         }
     }

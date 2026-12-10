@@ -2779,7 +2779,8 @@ where
         // at each block, so a step there (a cliff, a mod's wall) blended across a lattice 4 blocks
         // wide drew up to 3 columns of terrain that chunks don't have, or left out ones they do.
         // Sampling every column instead cost a hundred times as much (`lod_grid_bench`, level 0:
-        // 2.6 ms a tile against 261); this costs only where the corners differ.
+        // 2.6 ms a tile against 261); this costs only where the corners differ, and only in the
+        // layers between the lowest and highest corner's surface, where the step can be.
         let lattice_top = |ix: usize, iz: usize| {
             (0..ny as usize)
                 .rev()
@@ -2790,9 +2791,10 @@ where
             .flat_map(|iz| (0..nx as usize).map(move |ix| (ix, iz)))
             .map(|(ix, iz)| lattice_top(ix, iz))
             .collect();
-        let steep = |wx: i32, wz: i32| {
+        // The lattice layers to sample on their own, if any.
+        let steep = |wx: i32, wz: i32| -> Option<(usize, usize)> {
             if (wx - ox) % step_xz == 0 && (wz - oz) % step_xz == 0 {
-                return false;
+                return None;
             }
             let ix = ((wx - ox) / step_xz) as usize;
             let iz = ((wz - oz) / step_xz) as usize;
@@ -2800,8 +2802,19 @@ where
                 tops[(iz + dz).min(nz as usize - 1) * nx as usize + (ix + dx).min(nx as usize - 1)]
             };
             let corners = [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)];
-            let (low, high) = (corners.iter().min().unwrap(), corners.iter().max().unwrap());
-            i64::from(*high) - i64::from(*low) > i64::from(2 * step_y)
+            let (low, high) = (
+                *corners.iter().min().unwrap(),
+                *corners.iter().max().unwrap(),
+            );
+            // Tops sit on the lattice, so a step of two layers (16 blocks) already shows.
+            if i64::from(high) - i64::from(low) < i64::from(2 * step_y) {
+                return None;
+            }
+            // The column's surface lies between the lowest corner's top layer and the layer above
+            // the highest one's: the layers whose values place it.
+            let layer = |top: i32| (top.max(0) / step_y) as usize;
+            let last = ny as usize - 1;
+            Some((layer(low), (layer(high) + 1).min(last)))
         };
         let mut own = vec![0.; ny as usize];
         let mut profile = vec![0.; ny as usize];
@@ -2828,17 +2841,21 @@ where
                 let mut below = 0;
                 let mut complete = false;
                 let mut spans: Vec<(i32, i32, BlockStateId)> = Vec::new();
-                if steep(wx, wz) {
-                    let column = DensityVolume::new([1, ny, 1], [wx, band_min, wz], [1, step_y, 1])
-                        .map_err(stage("far density"))?;
+                for (iy, density) in profile.iter_mut().enumerate() {
+                    *density = value(wx, iy, wz);
+                }
+                if let Some((lo, hi)) = steep(wx, wz) {
+                    let layers = hi - lo + 1;
+                    let column = DensityVolume::new(
+                        [1, layers as i32, 1],
+                        [wx, band_min + lo as i32 * step_y, wz],
+                        [1, step_y, 1],
+                    )
+                    .map_err(stage("far density"))?;
                     final_density
-                        .sample_volume(&mut context, &mut own, column)
+                        .sample_volume(&mut context, &mut own[..layers], column)
                         .map_err(stage("far density"))?;
-                    profile.copy_from_slice(&own);
-                } else {
-                    for (iy, density) in profile.iter_mut().enumerate() {
-                        *density = value(wx, iy, wz);
-                    }
+                    profile[lo..=hi].copy_from_slice(&own[..layers]);
                 }
                 for y in (band_min..band_max).rev() {
                     let iy = ((y - band_min) / step_y) as usize;
