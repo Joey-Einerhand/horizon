@@ -4,15 +4,19 @@
 //! number of chunks: a block at any alias of a position is the block stored at the stored one.
 //! The level keeps each stored chunk once, and everything keyed by a position (chunks, blocks,
 //! block entities, scheduled ticks, block events) reads and writes it from any alias. A level
-//! whose X repeats is one alias; a torus or two linked regions are others. Vanilla levels have
-//! none, and every lookup then takes the path it always did.
+//! whose X repeats is one alias; a torus is another. An alias moves every chunk near a position
+//! with it, so code may map a place's centre and keep its neighbourhood: chunks that name the same
+//! stored chunk have neighbours that do too. Vanilla levels have none, and every lookup then takes
+//! the path it always did.
 
 use std::sync::Arc;
 
 /// Which stored chunk each chunk position of a level names.
 pub trait ChunkAlias: std::fmt::Debug + Send + Sync {
-    /// The stored chunk that chunk (`cx`, `cz`) names: itself, when it is stored. Pure, and
-    /// stored chunks name themselves (`stored(stored(c)) == stored(c)`).
+    /// The stored chunk that chunk (`cx`, `cz`) names: itself, when it is stored. Pure, stored
+    /// chunks name themselves (`stored(stored(c)) == stored(c)`), and the neighbourhood moves
+    /// along: `stored(c + d) == stored(stored(c) + d)` for every offset `d`. One chunk mapped
+    /// elsewhere on its own, or two regions linked at a seam, is not an alias.
     fn stored(&self, cx: i32, cz: i32) -> [i32; 2];
     /// Each other position naming stored chunk (`cx`, `cz`) within `reach` chunks (Chebyshev)
     /// of a stored chunk: where the stored chunks meet their aliases. Code that keeps what is near

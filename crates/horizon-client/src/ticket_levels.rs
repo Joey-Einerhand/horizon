@@ -755,17 +755,24 @@ impl ChunkTickets {
                 Levels::default()
             }
         };
-        let aliased = self.alias.is_some();
-        if emit && !aliased {
-            self.changes
-                .extend(level_changes(self.levels.0.as_deref(), levels.0.as_deref()));
-        }
+        // What was asked before: the stored levels when they were kept (an alias then), the
+        // placed ones otherwise; an alias set or dropped compares across the two.
+        let before = if self.stored.2.is_some() {
+            self.stored.0.clone()
+        } else {
+            self.levels.0.clone()
+        };
         self.levels = levels;
         self.sources = sources;
-        if aliased {
-            self.fold(emit);
+        if self.alias.is_some() {
+            self.fold(false);
         } else {
             self.stored = Levels::default();
+        }
+        if emit {
+            let after = self.levels();
+            self.changes
+                .extend(level_changes(before.as_deref(), after.0.as_deref()));
         }
     }
 
@@ -858,7 +865,20 @@ impl ChunkTickets {
             return;
         };
         let (view, simulation, _) = reach(s, false);
-        let distance = |(x, z): (i32, i32)| x.abs_diff(chunk.0).max(z.abs_diff(chunk.1));
+        // The nearest position naming this chunk, seen from where the ticket's position is
+        // stored: the alias moves the neighbourhood with it (`ChunkAlias::stored`).
+        let far = s
+            .viewed
+            .iter()
+            .map(|area| area.radius)
+            .fold(view as i32, i32::max);
+        let distance = |at: (i32, i32)| {
+            let from = alias.chunk(at.0, at.1);
+            let d = |c: (i32, i32)| c.0.abs_diff(from.0).max(c.1.abs_diff(from.1));
+            let mut nearest = d(chunk);
+            alias.aliases_near(chunk.0, chunk.1, far, |c| nearest = nearest.min(d(c)));
+            nearest
+        };
         if s.players
             .iter()
             .any(|&player| distance(player) <= view as u32)

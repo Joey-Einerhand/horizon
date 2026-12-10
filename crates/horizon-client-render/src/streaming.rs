@@ -2177,6 +2177,13 @@ impl Streaming {
             for (centre, _) in &mut self.extra {
                 *centre = self.alias.chunk(centre.0, centre.1);
             }
+            // The pregeneration band moves with its corner, as the alias moves every chunk near
+            // a position with it (`ChunkAlias::stored`): its chunks are asked for, kept and
+            // finished at stored positions like the player's.
+            if let Some(band) = &mut self.band {
+                let (x, z) = self.alias.chunk(band.x0, band.z0);
+                band.shift(x - band.x0, z - band.z0);
+            }
         }
         ExtraCover::refresh(&mut self.cover, &self.extra);
         if self.forced.is_empty() {
@@ -3482,6 +3489,17 @@ pub struct Band {
     pub circle: Option<((i32, i32), i32)>,
 }
 impl Band {
+    /// The same band moved `dx`, `dz` chunks.
+    pub fn shift(&mut self, dx: i32, dz: i32) {
+        self.x0 += dx;
+        self.x1 += dx;
+        self.z0 += dz;
+        self.z1 += dz;
+        if let Some(((cx, cz), _)) = &mut self.circle {
+            *cx += dx;
+            *cz += dz;
+        }
+    }
     /// Whether (x, z) lies within `margin` (Chebyshev) of one of the band's
     /// chunks: the square of side `2 * margin + 1` around it meets the
     /// rectangle at a point inside the circle.
