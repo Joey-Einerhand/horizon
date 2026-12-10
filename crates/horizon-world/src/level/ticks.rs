@@ -168,6 +168,7 @@ impl Ticks {
         pos: BlockPos,
         mut piston: super::pistons::MovingPiston,
     ) {
+        let pos = self.stored(pos);
         self.take_moving_piston(pos);
         self.next_block_entity_id += 1;
         piston.id = self.next_block_entity_id;
@@ -179,6 +180,7 @@ impl Ticks {
         &mut self,
         pos: BlockPos,
     ) -> Option<super::pistons::MovingPiston> {
+        let pos = self.stored(pos);
         let slot = self.moving_piston_slot(pos)?;
         self.moving_piston_ids.remove(&pos);
         Some(self.moving_pistons.remove(slot).1)
@@ -188,6 +190,7 @@ impl Ticks {
     /// the slot by binary search. The hint is trusted only when that slot
     /// holds `pos`; a Vec edited from outside falls back to a scan.
     pub(crate) fn moving_piston_slot(&self, pos: BlockPos) -> Option<usize> {
+        let pos = self.stored(pos);
         if let Some(&id) = self.moving_piston_ids.get(&pos)
             && let Ok(slot) = self.moving_pistons.binary_search_by_key(&id, |(_, m)| m.id)
             && self.moving_pistons[slot].0 == pos
@@ -237,9 +240,10 @@ impl Ticks {
     pub fn set_alias(&mut self, alias: horizon_core::chunk_alias::LevelAlias) {
         self.alias = alias;
     }
-    /// The stored position `pos` names: itself, without an alias.
+    /// The stored position `pos` names: itself, without an alias. Every alias of a position
+    /// shares its ticks, block events, moving pistons and comparator output.
     #[inline(always)]
-    fn stored(&self, mut pos: BlockPos) -> BlockPos {
+    pub(crate) fn stored(&self, mut pos: BlockPos) -> BlockPos {
         (pos.x, pos.z) = self.alias.block(pos.x, pos.z);
         pos
     }
@@ -467,6 +471,24 @@ mod tests {
         fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
             [cx.rem_euclid(self.0), cz]
         }
+    }
+
+    /// On an aliased level a moving piston added at one alias of a position is found and removed
+    /// at another: added at x 3 on a 64-block repeat, taken at x 67.
+    #[test]
+    fn a_moving_piston_is_one_ticker_at_every_alias() {
+        let mut ticks = Ticks::new(0);
+        ticks.set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
+            std::sync::Arc::new(RepeatX(4)),
+        )));
+        ticks.add_moving_piston(BlockPos::new(3, 5, 1), piston(0.5));
+        assert!(ticks.moving_piston_slot(BlockPos::new(-61, 5, 1)).is_some());
+        assert!(ticks.take_moving_piston(BlockPos::new(67, 5, 1)).is_some());
+        assert!(ticks.moving_pistons.is_empty());
+        assert_eq!(
+            ticks.stored(BlockPos::new(67, 5, 1)),
+            BlockPos::new(3, 5, 1)
+        );
     }
 
     /// On an aliased level a tick or block event scheduled at any alias of a position is the one
