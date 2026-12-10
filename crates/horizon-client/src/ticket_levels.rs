@@ -871,7 +871,7 @@ impl ChunkTickets {
             .viewed
             .iter()
             .map(|area| area.radius)
-            .fold(view as i32, i32::max);
+            .fold(view, i32::max);
         let distance = |at: (i32, i32)| {
             let from = alias.chunk(at.0, at.1);
             let d = |c: (i32, i32)| c.0.abs_diff(from.0).max(c.1.abs_diff(from.1));
