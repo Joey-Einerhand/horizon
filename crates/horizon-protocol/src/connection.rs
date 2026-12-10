@@ -776,6 +776,30 @@ impl ConnWriter {
     pub fn set_rewriter(&mut self, rewriter: Arc<dyn ClientboundRewriter>) {
         self.rewriter = Some(rewriter);
     }
+    /// Prepared `contents` (a body already through [`Self::contents`], as a published payload is) as
+    /// the rewriter leaves it: the same bytes when there is none or it doesn't want the packet,
+    /// `None` when it drops it, the rewritten packet's contents otherwise.
+    pub fn rewritten_contents<'a>(
+        &self,
+        contents: &'a [u8],
+    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>> {
+        if self.rewriter.is_none() {
+            return Ok(Some(std::borrow::Cow::Borrowed(contents)));
+        }
+        let threshold = if self.memory { None } else { self.threshold };
+        let body = crate::frame::body(contents, threshold, &mut crate::frame::Inflater::default())?;
+        let body = match &body {
+            crate::frame::Body::Plain(start) => &contents[*start..],
+            crate::frame::Body::Inflated(body) => &body[..],
+        };
+        Ok(match self.rewritten(body)? {
+            None => None,
+            Some(std::borrow::Cow::Borrowed(_)) => Some(std::borrow::Cow::Borrowed(contents)),
+            Some(std::borrow::Cow::Owned(packet)) => {
+                Some(std::borrow::Cow::Owned(self.contents(&packet)?))
+            }
+        })
+    }
     /// `body` as the rewriter leaves it: itself when there is none or it doesn't want the packet, `None`
     /// when it drops it.
     fn rewritten<'a>(&self, body: &'a [u8]) -> Result<Option<std::borrow::Cow<'a, [u8]>>> {
@@ -932,6 +956,61 @@ mod tests {
             });
             true
         }
+    }
+
+    /// Prepared contents, compressed or not, go through the rewriter as a body does: rewritten,
+    /// dropped, or the same bytes when it doesn't want them.
+    #[test]
+    fn a_rewriter_sees_prepared_contents_too() {
+        use crate::packets::play::{BlockUpdate, Clientbound, SetChunkCacheCenter, Sound};
+        let mut w = writer(false);
+        let center = w
+            .contents(
+                &Clientbound::SetChunkCacheCenter(SetChunkCacheCenter { x: 2, z: 3 }).encode(),
+            )
+            .unwrap();
+        assert!(matches!(
+            w.rewritten_contents(&center).unwrap(),
+            Some(std::borrow::Cow::Borrowed(_))
+        ));
+        w.set_rewriter(Arc::new(EastAndQuiet));
+        assert!(
+            matches!(w.rewritten_contents(&center).unwrap(), Some(std::borrow::Cow::Borrowed(b)) if b == &center[..])
+        );
+        let block = Clientbound::BlockUpdate(BlockUpdate {
+            pos: [6, 64, 2],
+            state: 1,
+        })
+        .encode();
+        let moved = Clientbound::BlockUpdate(BlockUpdate {
+            pos: [22, 64, 2],
+            state: 1,
+        })
+        .encode();
+        let prepared = w.contents(&block).unwrap();
+        let out = w.rewritten_contents(&prepared).unwrap().unwrap();
+        assert_eq!(&out[..], &w.contents(&moved).unwrap()[..]);
+        // Over the threshold the contents are compressed: still read and rewritten.
+        w.threshold = Some(1);
+        let prepared = w.contents(&block).unwrap();
+        let out = w.rewritten_contents(&prepared).unwrap().unwrap();
+        assert_eq!(&out[..], &w.contents(&moved).unwrap()[..]);
+        let sound = Clientbound::Sound(Sound {
+            sound: (1, None),
+            source: 0,
+            x: 0,
+            y: 0,
+            z: 0,
+            volume: 1.0,
+            pitch: 1.0,
+            seed: 0,
+        })
+        .encode();
+        assert!(
+            w.rewritten_contents(&w.contents(&sound).unwrap())
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

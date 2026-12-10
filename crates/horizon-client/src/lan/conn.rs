@@ -1467,11 +1467,14 @@ fn serve_login(
     let result = login_and_configure(&mut c, shared, uuid, &name, &user, properties);
     match result {
         Ok(Some(parts)) => {
+            // Asked while the admission still releases the uuid if the mod's factory panics.
+            let rewriter = super::clientbound_rewriter::clientbound_rewriter_for(uuid);
             admitted.disarm();
             play(
                 c,
                 shared,
                 parts,
+                rewriter,
                 address,
                 typed,
                 counted,
@@ -2356,6 +2359,7 @@ fn play(
     c: Connection,
     shared: &Arc<Shared>,
     parts: Parts,
+    rewriter: Option<Arc<dyn horizon_protocol::connection::ClientboundRewriter>>,
     address: std::net::SocketAddr,
     typed: Option<(Arc<str>, u16)>,
     counted: Option<super::Counted>,
@@ -2445,7 +2449,7 @@ fn play(
         return;
     }
     let (socket, reader, mut writer) = c.detach();
-    if let Some(rewriter) = super::clientbound_rewriter::clientbound_rewriter_for(parts.uuid) {
+    if let Some(rewriter) = rewriter {
         writer.set_rewriter(rewriter);
     }
     io_pool::adopt(socket, (reader, writer), outbox, session, READ_TIMEOUT);

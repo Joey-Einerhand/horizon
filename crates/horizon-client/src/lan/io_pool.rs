@@ -692,8 +692,15 @@ impl Conn {
         // Drain by value so each body is freed once it is framed (#18313), while keeping buffer capacity.
         for body in bodies.drain(..) {
             let result = if body.prepared {
-                self.writer.frame_into(&body.body, &mut self.out);
-                Ok(())
+                // A mod's rewriter sees published payloads too (`ConnWriter::rewritten_contents`).
+                match self.writer.rewritten_contents(&body.body) {
+                    Ok(Some(contents)) => {
+                        self.writer.frame_into(&contents, &mut self.out);
+                        Ok(())
+                    }
+                    Ok(None) => Ok(()),
+                    Err(e) => Err(e),
+                }
             } else {
                 super::conn::frame_body_tallied(
                     &mut self.writer,

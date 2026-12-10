@@ -4,7 +4,10 @@
 //! moves what a packet points at without knowing each packet's layout: [`places_mut`] hands it
 //! every block, exact, chunk, section and sound position the packet carries.
 
-use crate::packets::play::{Clientbound, PositionPath};
+use crate::{
+    entity_data::{Particle, ParticleData, PositionSource},
+    packets::play::{Clientbound, PositionPath},
+};
 
 /// `TeleportEntity`'s and `PlayerPosition`'s relative X, Y and Z flags (`Relative`).
 const RELATIVE_XYZ: i32 = 0b111;
@@ -59,7 +62,13 @@ pub fn places_mut(packet: &mut Clientbound, mut visit: impl FnMut(Place<'_>)) {
                 visit(Place::Path(steps.iter_mut().map(|(p, _)| p).collect()))
             }
         },
-        Clientbound::Explode(p) => visit(Place::Exact(&mut p.center)),
+        Clientbound::Explode(p) => {
+            visit(Place::Exact(&mut p.center));
+            particle_places(&mut p.particle, &mut visit);
+            for block in &mut p.block_particles {
+                particle_places(&mut block.particle, &mut visit);
+            }
+        }
         Clientbound::ForgetLevelChunk(p) => {
             let [x, z] = &mut p.pos;
             visit(Place::Chunk { x, z });
@@ -69,7 +78,10 @@ pub fn places_mut(packet: &mut Clientbound, mut visit: impl FnMut(Place<'_>)) {
             z: &mut p.z,
         }),
         Clientbound::LevelEvent(p) => visit(Place::Block(&mut p.pos)),
-        Clientbound::LevelParticles(p) => visit(Place::Exact(&mut p.pos)),
+        Clientbound::LevelParticles(p) => {
+            visit(Place::Exact(&mut p.pos));
+            particle_places(&mut p.particle, &mut visit);
+        }
         Clientbound::LightUpdate(p) => visit(Place::Chunk {
             x: &mut p.x,
             z: &mut p.z,
@@ -77,6 +89,7 @@ pub fn places_mut(packet: &mut Clientbound, mut visit: impl FnMut(Place<'_>)) {
         Clientbound::MoveMinecartAlongTrack(p) => visit(Place::Path(
             p.steps.iter_mut().map(|s| &mut s.position).collect(),
         )),
+        Clientbound::MoveVehicle(p) => visit(Place::Exact(&mut p.position)),
         Clientbound::OpenSignEditor(p) => visit(Place::Block(&mut p.pos)),
         Clientbound::PlayerLookAt(p) => visit(Place::Exact(&mut p.target)),
         Clientbound::PlayerPosition(p) if p.relatives & RELATIVE_XYZ == 0 => {
@@ -96,6 +109,19 @@ pub fn places_mut(packet: &mut Clientbound, mut visit: impl FnMut(Place<'_>)) {
         Clientbound::TeleportEntity(p) if p.relatives & RELATIVE_XYZ == 0 => {
             visit(Place::Exact(&mut p.position))
         }
+        _ => {}
+    }
+}
+
+/// The places a particle's options name: a trail's target and a vibration's block destination.
+/// A vibration travelling to an entity follows the entity and names no place.
+fn particle_places(particle: &mut Particle, visit: &mut impl FnMut(Place<'_>)) {
+    match &mut particle.data {
+        Some(ParticleData::Trail(target, ..)) => visit(Place::Exact(target)),
+        Some(ParticleData::Vibration {
+            source: PositionSource::Block(pos),
+            ..
+        }) => visit(Place::Block(pos)),
         _ => {}
     }
 }
@@ -149,6 +175,52 @@ mod tests {
         assert!(matches!(absolute, Clientbound::TeleportEntity(t) if t.position[0] == 17.0));
         let mut relative = Clientbound::TeleportEntity(teleport(1));
         assert_eq!(shift(&mut relative), 0);
+    }
+
+    /// A trail's target and a vibration's block destination move with the particle; a vehicle
+    /// correction is an exact place.
+    #[test]
+    fn particle_targets_and_vehicle_corrections_are_places() {
+        use crate::packets::play::{LevelParticles, MoveVehicle};
+        let particles = |data| {
+            Clientbound::LevelParticles(LevelParticles {
+                particle: Particle {
+                    id: 1,
+                    data: Some(data),
+                },
+                override_limiter: false,
+                always_show: false,
+                pos: [0.0; 3],
+                dist: [0.0; 3],
+                max_speed: [0.0; 3],
+                count: 1,
+                randomization: 0,
+            })
+        };
+        let mut trail = particles(ParticleData::Trail([5.0, 64.0, 0.0], 0, 20));
+        assert_eq!(shift(&mut trail), 2);
+        assert!(matches!(&trail, Clientbound::LevelParticles(p)
+            if p.pos[0] == 16.0 && p.particle.data == Some(ParticleData::Trail([21.0, 64.0, 0.0], 0, 20))));
+        let mut vibration = particles(ParticleData::Vibration {
+            source: PositionSource::Block([1, 2, 3]),
+            ticks: 5,
+        });
+        assert_eq!(shift(&mut vibration), 2);
+        let mut follows = particles(ParticleData::Vibration {
+            source: PositionSource::Entity {
+                id: 4,
+                y_offset: 0.0,
+            },
+            ticks: 5,
+        });
+        assert_eq!(shift(&mut follows), 1);
+        let mut vehicle = Clientbound::MoveVehicle(MoveVehicle {
+            position: [1.0, 70.0, 1.0],
+            yaw: 0.0,
+            pitch: 0.0,
+        });
+        shift(&mut vehicle);
+        assert!(matches!(vehicle, Clientbound::MoveVehicle(v) if v.position[0] == 17.0));
     }
 
     #[test]
