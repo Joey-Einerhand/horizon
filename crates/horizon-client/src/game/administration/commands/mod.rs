@@ -2770,6 +2770,7 @@ impl Game<'_> {
             .then(|| horizon_client::save::PendingContainerLoot::from_tag(tag))
             .flatten();
         let mut changed = false;
+        let key = self.world.block_entities.stored(key);
         self.world.with_chunk_extras(key, |extras| {
             changed = extras.pending_loot.get(&key) != pending.as_ref();
             extras.pending_loot.remove(&key);

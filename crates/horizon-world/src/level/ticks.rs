@@ -147,7 +147,8 @@ impl Ticks {
     pub fn is_handling_tick(&self) -> bool {
         self.handling_tick > 0
     }
-    /// Register a loaded chunk's saved block and fluid ticks.
+    /// Register a loaded chunk's saved block and fluid ticks. `pos` is the stored chunk
+    /// (`ChunkAlias::stored`): ticks are kept, saved and run there.
     pub fn add_chunk(
         &mut self,
         pos: ChunkPos,
@@ -233,6 +234,7 @@ impl Ticks {
     pub fn add_empty_chunk(&mut self, pos: ChunkPos) -> Result<(), TickError> {
         self.add_chunk(pos, ChunkTicks::default(), ChunkTicks::default())
     }
+    /// Unregister the stored chunk `pos` (`ChunkAlias::stored`), handing back its ticks.
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> (Option<ChunkTicks>, Option<ChunkTicks>) {
         (self.blocks.remove_chunk(pos), self.fluids.remove_chunk(pos))
     }

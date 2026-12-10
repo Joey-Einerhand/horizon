@@ -21,7 +21,7 @@ impl Game<'_> {
         crate::game::container_loot::take_block_pending(&mut self.world, (pos[0], pos[1], pos[2]));
     }
     pub(super) fn apply_clone_payload(&mut self, pos: [i32; 3], payload: CloneBlockPayload) {
-        let key = (pos[0], pos[1], pos[2]);
+        let key = self.world.block_entities.stored((pos[0], pos[1], pos[2]));
         if let Some(entity) = payload.entity {
             self.world.block_entities.insert(key, entity);
             match payload.name {

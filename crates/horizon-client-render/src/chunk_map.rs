@@ -452,6 +452,8 @@ impl ChunkMap {
         }
         Some(slice.copied())
     }
+    /// Put `chunk` at `key`, its stored column ([`Self::canonical`]): a chunk is stored once,
+    /// and every alias finds it there.
     pub fn insert(&mut self, key: Key, mut chunk: Arc<Chunk>) -> Option<Arc<Chunk>> {
         debug_assert_eq!(
             key,
@@ -493,10 +495,13 @@ impl ChunkMap {
         let cached = Arc::clone(&chunk);
         let previous = self.columns.insert(key, chunk);
         if previous.is_none() {
-            for z in key.1 - 1..=key.1 + 1 {
-                for x in key.0 - 1..=key.0 + 1 {
-                    let near = self.canonical((x, z));
-                    *self.near.entry(near).or_insert(0) += 1;
+            // The count is for maps without an alias (`surrounded`): under one, far-apart stored
+            // columns can all name the same neighbour, past what a `u8` holds.
+            if !self.alias.is_some() {
+                for z in key.1 - 1..=key.1 + 1 {
+                    for x in key.0 - 1..=key.0 + 1 {
+                        *self.near.entry((x, z)).or_insert(0) += 1;
+                    }
                 }
             }
             self.revision = next_revision();
@@ -549,13 +554,14 @@ impl ChunkMap {
             if let Some(observer) = &self.attachment_observer {
                 observer.unload(Holder::Chunk([key.0, key.1]));
             }
-            for z in key.1 - 1..=key.1 + 1 {
-                for x in key.0 - 1..=key.0 + 1 {
-                    let near = self.canonical((x, z));
-                    if let Some(n) = self.near.get_mut(&near) {
-                        *n -= 1;
-                        if *n == 0 {
-                            self.near.remove(&near);
+            if !self.alias.is_some() {
+                for z in key.1 - 1..=key.1 + 1 {
+                    for x in key.0 - 1..=key.0 + 1 {
+                        if let Some(n) = self.near.get_mut(&(x, z)) {
+                            *n -= 1;
+                            if *n == 0 {
+                                self.near.remove(&(x, z));
+                            }
                         }
                     }
                 }
