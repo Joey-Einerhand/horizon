@@ -20,7 +20,9 @@ pub trait ChunkShaper: Send + Sync + std::fmt::Debug {
     /// Whether a structure piece whose box spans `min..=max` (block corners) may stay, so no
     /// structure reaches into what the shape lays (a ring's rim walls). The generator leaves the
     /// pieces this refuses out of each new structure start, and the whole start when it refuses
-    /// the first piece. Every piece, by default.
+    /// the first piece. A piece whose height is only settled when it is placed (a shipwreck, a
+    /// swamp hut) is asked with its box spread over every height a level can have. Every piece,
+    /// by default.
     fn keeps_piece(&self, min: [i32; 3], max: [i32; 3]) -> bool {
         let _ = (min, max);
         true

@@ -1232,7 +1232,10 @@ pub(crate) fn create_starts_with_saved(
     starts
 }
 /// `starts` with the pieces `keeps` refuses left out (`ChunkShaper::keeps_piece`), and without
-/// the starts whose first piece it refuses; a trimmed start's box is its kept pieces'.
+/// the starts whose first piece it refuses; a trimmed start's box is its kept pieces'. A legacy
+/// piece settles its height when it is placed (a shipwreck on the sea floor, a swamp hut on the
+/// ground), so it is asked about at every height a level can have (`DimensionType`'s -2032 to
+/// 2031): one it keeps is kept wherever it lands.
 pub(crate) fn trim_starts(
     registry: &StructureRegistry,
     starts: Vec<StructureStart>,
@@ -1241,7 +1244,13 @@ pub(crate) fn trim_starts(
     starts
         .into_iter()
         .filter_map(|start| {
-            let kept = |piece: &Piece| keeps(&piece.bounding_box());
+            let kept = |piece: &Piece| {
+                let mut b = piece.bounding_box();
+                if let Piece::Legacy(_) = piece {
+                    (b.min[1], b.max[1]) = (-2032, 2031);
+                }
+                keeps(&b)
+            };
             if start.pieces.iter().all(kept) {
                 return Some(start);
             }

@@ -792,22 +792,24 @@ impl StructureState {
                     &self.bindings,
                 )
             })
-            .collect();
-        let starts: Starts = Arc::new(
-            self.trimmed(create_starts_with_saved(
-                &self.registry,
-                &self.resources,
-                &self.bindings,
-                context,
-                possible,
-                rings,
-                chunk,
-                saved,
-            ))
-            .into_iter()
-            .map(Arc::new)
-            .collect(),
+            .collect::<Vec<_>>();
+        // Saved starts stay whole: their blocks are in the saved chunks already, and neighbours
+        // still need every piece of them. Only new starts are trimmed to the shaper.
+        let saved_count = saved.len();
+        let mut starts = create_starts_with_saved(
+            &self.registry,
+            &self.resources,
+            &self.bindings,
+            context,
+            possible,
+            rings,
+            chunk,
+            saved,
         );
+        let saved = starts.split_off(starts.len() - saved_count);
+        let mut starts = self.trimmed(starts);
+        starts.extend(saved);
+        let starts: Starts = Arc::new(starts.into_iter().map(Arc::new).collect());
         Some(self.starts.insert_first((chunk.x, chunk.z), starts))
     }
     /// `Structure.generate` for `/place structure`: the start `structure`

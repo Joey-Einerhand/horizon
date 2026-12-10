@@ -1064,11 +1064,33 @@ impl ChunkGenerator for VanillaTerrain {
             chunk.terrain.min_y().max(snapshot.min_y()),
             (chunk.terrain.min_y() + chunk.terrain.height()).min(snapshot.max_y()),
         );
+        // The finished chunk was shaped in `finish`; what decoration wrote into it since (an ore
+        // vein reaching over) is shaped again, so it can't undo the shape: each column's runs,
+        // later ones over earlier ones.
+        let mut shaped: Vec<Vec<(i32, i32, u32)>> = vec![Vec::new(); 256];
+        if let Some(shaper) = self.generator.chunk_shaper() {
+            let registry = chunk.data().registry();
+            shaper.shape(snapshot.x, snapshot.z, &mut |run| {
+                let (x, z) = (run.x - bx, run.z - bz);
+                let Some(state) = registry.default_state(run.block) else {
+                    return;
+                };
+                if (0..16).contains(&x) && (0..16).contains(&z) {
+                    let top = (i64::from(run.y) + i64::from(run.height)).min(i64::from(i32::MAX));
+                    shaped[(z * 16 + x) as usize].push((run.y, top as i32, state.0));
+                }
+            });
+        }
         let mut writes = Vec::new();
         for y in lo..hi {
             for z in 0..16 {
                 for x in 0..16 {
-                    let state = chunk.block(bx + x, y, bz + z).0;
+                    let runs = &shaped[(z * 16 + x) as usize];
+                    let state = runs
+                        .iter()
+                        .rev()
+                        .find(|(bottom, top, _)| (*bottom..*top).contains(&y))
+                        .map_or(chunk.block(bx + x, y, bz + z).0, |run| run.2);
                     if state != snapshot.get(x, y, z) {
                         writes.push(([bx + x, y, bz + z], state));
                     }

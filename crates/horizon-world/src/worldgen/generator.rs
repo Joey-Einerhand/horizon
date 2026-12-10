@@ -265,7 +265,8 @@ impl ProtoChunk {
     /// Lay `shaper`'s runs over this chunk (`chunk_shaper::chunk_shaper_for`), as its last
     /// generation step: each block of a run is set to its block's default state, the parts
     /// outside the chunk or its height are left out, and a block the registry doesn't know is
-    /// skipped. The block entity data of a replaced block goes.
+    /// skipped. The block entity data of a block a run covers goes, even where a later run
+    /// puts the same block back.
     pub fn shape(&mut self, shaper: &dyn horizon_core::chunk_shape::ChunkShaper) {
         let pos = self.position();
         let data = Arc::clone(&self.data);
@@ -274,12 +275,9 @@ impl ProtoChunk {
             self.terrain.min_y(),
             self.terrain.min_y() + self.terrain.height(),
         );
-        // The states under the placed block entity data, to tell which the shape replaced.
-        let before: Vec<BlockStateId> = self
-            .block_entities
-            .iter()
-            .map(|(p, _)| self.terrain.block(p[0], p[1], p[2]))
-            .collect();
+        // The block entity data positions a run covers.
+        let mut covered = vec![false; self.block_entities.len()];
+        let entities = &self.block_entities;
         let terrain = &mut self.terrain;
         shaper.shape(pos.x, pos.z, &mut |run| {
             if !(x0..x0 + 16).contains(&run.x) || !(z0..z0 + 16).contains(&run.z) {
@@ -289,14 +287,17 @@ impl ProtoChunk {
                 return;
             };
             let top = (i64::from(run.y) + i64::from(run.height)).min(i64::from(max_y)) as i32;
-            for y in run.y.max(min_y)..top {
+            let bottom = run.y.max(min_y);
+            for y in bottom..top {
                 let _ = terrain.set_block_worldgen(run.x, y, run.z, state);
             }
+            for (covered, (p, _)) in covered.iter_mut().zip(entities) {
+                *covered |= p[0] == run.x && p[2] == run.z && (bottom..top).contains(&p[1]);
+            }
         });
-        let mut before = before.into_iter();
-        let terrain = &self.terrain;
+        let mut covered = covered.into_iter();
         self.block_entities
-            .retain(|(p, _)| before.next() == Some(terrain.block(p[0], p[1], p[2])));
+            .retain(|_| !covered.next().unwrap_or(false));
     }
     pub fn block_name(&self, x: i32, y: i32, z: i32) -> &str {
         &self
@@ -3171,12 +3172,19 @@ impl OverworldGenerator {
         if stem["generator"]["type"].as_str() != Some("minecraft:noise") {
             return Err(resource(format!("{dimension} is not a noise generator")));
         }
-        let mut generator = Self::from_stem(data, seed, &stem, with_structures, regions, None)?;
-        generator.chunk_shaper = super::chunk_shaper::chunk_shaper_for(dimension, seed);
-        if let Some(shaper) = &generator.chunk_shaper {
-            generator.pipeline.set_piece_filter(shaper.clone());
+        Ok(
+            Self::from_stem(data, seed, &stem, with_structures, regions, None)?
+                .with_chunk_shaper(dimension, seed),
+        )
+    }
+    /// This generator with level `dimension`'s chunk shaper (`chunk_shaper::chunk_shaper_for`),
+    /// on the chunks it finishes and on its new structure starts. Every kind of level asks.
+    pub(super) fn with_chunk_shaper(mut self, dimension: &str, seed: i64) -> Self {
+        self.chunk_shaper = super::chunk_shaper::chunk_shaper_for(dimension, seed);
+        if let Some(shaper) = &self.chunk_shaper {
+            self.pipeline.set_piece_filter(shaper.clone());
         }
-        Ok(generator)
+        self
     }
     /// The pipeline of level `stem` over its noise settings, with a mod's `terrain` in place of
     /// the noise when it has one.

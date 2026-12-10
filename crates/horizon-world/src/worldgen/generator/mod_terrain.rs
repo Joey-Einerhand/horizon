@@ -242,7 +242,10 @@ impl OverworldGenerator {
             owned_stages,
             declines,
         };
-        Self::from_stem(data, seed, stem, stages.structures, None, Some(terrain))
+        Ok(
+            Self::from_stem(data, seed, stem, stages.structures, None, Some(terrain))?
+                .with_chunk_shaper(level, seed),
+        )
     }
 }
 
@@ -377,7 +380,14 @@ mod tests {
         });
         let mut chunk = level.worker().generate_proto(ChunkPos::new(0, 0)).unwrap();
         assert_eq!(chunk.block_name(3, 60, 5), "minecraft:stone");
+        // Block entity data in the air the first run lays again (its block comes back unchanged)
+        // goes; data where no run reaches stays.
+        assert_eq!(chunk.block_name(3, 90, 5), "minecraft:air");
+        chunk.block_entities.push(([3, 90, 5], Default::default()));
+        chunk.block_entities.push(([4, 90, 5], Default::default()));
         chunk.shape(&Shaper);
+        let kept: Vec<[i32; 3]> = chunk.block_entities.iter().map(|(p, _)| *p).collect();
+        assert_eq!(kept, [[4, 90, 5]]);
         assert_eq!(chunk.block_name(3, 60, 5), "minecraft:air");
         assert_eq!(chunk.block_name(3, 70, 5), "minecraft:gold_block");
         assert_eq!(chunk.block_name(3, 71, 5), "minecraft:gold_block");
