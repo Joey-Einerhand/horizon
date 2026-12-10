@@ -421,6 +421,7 @@ impl Game<'_> {
             first_passenger: false,
             passenger_index: 0,
             pending_items: HashMap::new(),
+            entity_mirror: Default::default(),
             health: (20.0, 20, 5.0),
             flash_on_set_health: false,
             game_mode: 0,
@@ -676,6 +677,7 @@ impl Game<'_> {
             first_passenger: false,
             passenger_index: 0,
             pending_items: HashMap::new(),
+            entity_mirror: Default::default(),
             health: (20.0, 20, 5.0),
             flash_on_set_health: false,
             game_mode: 0,
@@ -844,6 +846,7 @@ impl Game<'_> {
         if let Some(mut r) = self.remote.take() {
             r.session.disconnect();
         }
+        self.set_server_items(None);
         super::super::lan::sync::forget_sync_data();
         self.gui.atlas.clear_object_skins();
         if transferring {
@@ -905,6 +908,9 @@ impl Game<'_> {
         if transferring {
             return Ok(());
         }
+        // The world is gone; a screen is next, not another world. (A transfer keeps its pages:
+        // the next connection follows at once and would only commit them again.)
+        self.give_back_memory_after_world_close();
         let saves = std::env::current_dir()?.join("saves");
         let mut title = self
             .new_title(saves.clone())
