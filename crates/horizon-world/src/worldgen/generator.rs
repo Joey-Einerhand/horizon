@@ -3120,14 +3120,20 @@ impl OverworldGenerator {
             return Some(sample);
         };
         let data = self.data();
+        // Runs as `ProtoChunk::shape` lays them: clipped to the level's build range, and none
+        // where nothing of a run is inside it.
+        let (floor, height) = self.pipeline.level();
+        let ceiling = i64::from(floor) + i64::from(height);
         let mut runs = Vec::new();
         shaper.shape(x >> 4, z >> 4, &mut |run| {
+            let bottom = i64::from(run.y).max(i64::from(floor));
+            let top = (i64::from(run.y) + i64::from(run.height)).min(ceiling);
             if run.x == x
                 && run.z == z
+                && bottom < top
                 && let Some(state) = data.registry.default_state(run.block)
             {
-                let top = (i64::from(run.y) + i64::from(run.height)).min(i64::from(i32::MAX));
-                runs.push((run.y, top as i32, state));
+                runs.push((bottom as i32, top as i32, state));
             }
         });
         if runs.is_empty() {
@@ -3156,9 +3162,8 @@ impl OverworldGenerator {
         tops.sort_unstable_by(|a, b| b.cmp(a));
         tops.dedup();
         // Nothing stands below the level's floor.
-        let (bottom, _) = self.pipeline.level();
         let mut water = None;
-        for top in tops.into_iter().filter(|&top| top > bottom) {
+        for top in tops.into_iter().filter(|&top| top > floor) {
             let state = block(top.saturating_sub(1));
             let properties = data.states.get(state);
             if properties.is_air() {
@@ -5000,6 +5005,8 @@ mod tests {
                 fill(run(1, 30, 10, "minecraft:water"));
                 // x 3: nothing left.
                 fill(run(3, -64, 448, "minecraft:air"));
+                // x 4: stone above the build height (-64..320), which lays no block.
+                fill(run(4, 400, 1, "minecraft:stone"));
             }
             fn keeps_piece(&self, _: [i32; 3], _: [i32; 3]) -> bool {
                 true
@@ -5035,6 +5042,13 @@ mod tests {
         assert!(
             shaped(&mut worker, 3).is_none(),
             "an emptied column has no surface"
+        );
+        let plain = worker.surface_sample(4, 0).unwrap();
+        let above = shaped(&mut worker, 4).unwrap();
+        assert_eq!(
+            (above.height, above.state, above.water),
+            (plain.height, plain.state, plain.water),
+            "a run above the build height changes nothing"
         );
     }
 

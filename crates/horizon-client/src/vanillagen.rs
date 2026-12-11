@@ -1180,7 +1180,8 @@ impl ChunkGenerator for VanillaTerrain {
         );
         // The finished chunk was shaped in `finish`; what decoration wrote into it since (an ore
         // vein reaching over) is shaped again, so it can't undo the shape: each column's runs,
-        // later ones over earlier ones.
+        // later ones over earlier ones. Only cells decoration changed are shaped: a cell it left
+        // as the snapshot has it (a block a player mined, say) stays as it is.
         let mut shaped: Vec<Vec<(i32, i32, u32)>> = vec![Vec::new(); 256];
         if let Some(shaper) = self.generator.chunk_shaper() {
             let registry = chunk.data().registry();
@@ -1199,13 +1200,18 @@ impl ChunkGenerator for VanillaTerrain {
         for y in lo..hi {
             for z in 0..16 {
                 for x in 0..16 {
+                    let decorated = chunk.block(bx + x, y, bz + z).0;
+                    let was = snapshot.get(x, y, z);
+                    if decorated == was {
+                        continue;
+                    }
                     let runs = &shaped[(z * 16 + x) as usize];
                     let state = runs
                         .iter()
                         .rev()
                         .find(|(bottom, top, _)| (*bottom..*top).contains(&y))
-                        .map_or(chunk.block(bx + x, y, bz + z).0, |run| run.2);
-                    if state != snapshot.get(x, y, z) {
+                        .map_or(decorated, |run| run.2);
+                    if state != was {
                         writes.push(([bx + x, y, bz + z], state));
                     }
                 }
