@@ -435,6 +435,9 @@ struct Recipe {
     stem: Value,
     with_structures: bool,
     regions: Option<Arc<RegionLayout>>,
+    /// The level's dimension, so a reseeded generator asks for its chunk shaper again
+    /// (`chunk_shaper::chunk_shaper_for`) under the new seed.
+    dimension: Option<String>,
 }
 /// Carver origins whose biome is kept.
 const CARVER_CACHE_LIMIT: usize = 65536;
@@ -2373,14 +2376,19 @@ where
     }
     fn reseeded(&self, seed: i64) -> Option<Result<OverworldGenerator, GeneratorError>> {
         let recipe = self.recipe.get()?;
-        Some(OverworldGenerator::from_stem(
+        let built = OverworldGenerator::from_stem(
             self.data.clone(),
             seed,
             &recipe.stem,
             recipe.with_structures,
             recipe.regions.clone(),
             None,
-        ))
+            recipe.dimension.as_deref(),
+        );
+        Some(match (built, &recipe.dimension) {
+            (Ok(generator), Some(dimension)) => Ok(generator.with_chunk_shaper(dimension, seed)),
+            (built, _) => built,
+        })
     }
     fn mod_mobs_at(&self, pos: ChunkPos) -> Option<bool> {
         self.mod_terrain
@@ -3281,10 +3289,16 @@ impl OverworldGenerator {
         if stem["generator"]["type"].as_str() != Some("minecraft:noise") {
             return Err(resource(format!("{dimension} is not a noise generator")));
         }
-        Ok(
-            Self::from_stem(data, seed, &stem, with_structures, regions, None)?
-                .with_chunk_shaper(dimension, seed),
-        )
+        Ok(Self::from_stem(
+            data,
+            seed,
+            &stem,
+            with_structures,
+            regions,
+            None,
+            Some(dimension),
+        )?
+        .with_chunk_shaper(dimension, seed))
     }
     /// This generator with level `dimension`'s chunk shaper (`chunk_shaper::chunk_shaper_for`),
     /// on the chunks it finishes and on its new structure starts. Every kind of level asks.
@@ -3304,6 +3318,7 @@ impl OverworldGenerator {
         with_structures: bool,
         regions: Option<Arc<RegionLayout>>,
         terrain: Option<mod_terrain::ModTerrain>,
+        dimension: Option<&str>,
     ) -> Result<Self, GeneratorError> {
         let generator = &stem["generator"];
         // The level's build range: its dimension type's, a data pack's
@@ -3341,6 +3356,7 @@ impl OverworldGenerator {
                 stem: stem.clone(),
                 with_structures,
                 regions: regions.clone(),
+                dimension: dimension.map(str::to_owned),
             })
         });
         let pipeline: Arc<dyn SeededPipeline> = if settings_json["legacy_random_source"]

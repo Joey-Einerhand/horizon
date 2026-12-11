@@ -396,17 +396,24 @@ impl VanillaTerrain {
         let mut ring = Vec::with_capacity(9);
         for dz in -1..=1 {
             for dx in -1..=1 {
-                ring.push(
-                    worker
-                        .generate_proto(ChunkPos::new(cx + dx, cz + dz))
-                        .map_err(|e| ScratchError::Failed(e.to_string()))?,
-                );
+                let mut proto = worker
+                    .generate_proto(ChunkPos::new(cx + dx, cz + dz))
+                    .map_err(|e| ScratchError::Failed(e.to_string()))?;
+                // As generation does: the level's shape goes on the terrain before decoration
+                // reads it, and on the centre again over what decoration wrote.
+                if let Some(shaper) = generator.chunk_shaper() {
+                    proto.shape(&**shaper);
+                }
+                ring.push(proto);
             }
         }
         let mut ring: [_; 9] = ring.try_into().unwrap_or_else(|_| unreachable!());
         worker
             .decorate(&mut ring)
             .map_err(|e| ScratchError::Failed(e.to_string()))?;
+        if let Some(shaper) = generator.chunk_shaper() {
+            ring[4].shape(&**shaper);
+        }
         let centre = &ring[4];
         let (min_y, height) = (centre.terrain.min_y(), centre.terrain.height());
         let (x0, z0) = (cx * 16, cz * 16);

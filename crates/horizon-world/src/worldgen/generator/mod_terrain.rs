@@ -271,10 +271,16 @@ impl OverworldGenerator {
             owned_stages,
             declines,
         };
-        Ok(
-            Self::from_stem(data, seed, stem, stages.structures, None, Some(terrain))?
-                .with_chunk_shaper(level, seed),
-        )
+        Ok(Self::from_stem(
+            data,
+            seed,
+            stem,
+            stages.structures,
+            None,
+            Some(terrain),
+            Some(level),
+        )?
+        .with_chunk_shaper(level, seed))
     }
 }
 
