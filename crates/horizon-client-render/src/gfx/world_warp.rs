@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A bend of camera-relative positions, supplied by a mod (see the module docs). Every function
 /// takes the frame's four parameters ([`WorldWarp::params`]).
-pub trait WarpShape: Send + Sync + 'static {
+pub trait WarpShape: std::any::Any + Send + Sync + 'static {
     /// WGSL defining exactly these two functions, the GPU's `point` and `unpoint`:
     ///
     /// ```wgsl
@@ -93,6 +93,13 @@ pub fn install(shape: &'static dyn WarpShape) -> Result<(), InstallError> {
 /// The installed shape, if a mod installed one.
 pub fn installed() -> Option<&'static dyn WarpShape> {
     SHAPE.get().copied()
+}
+
+/// Whether `a` and `b` are one shape. Two zero-sized shapes may share an address, so the type
+/// must match as well.
+fn same_shape(a: &dyn WarpShape, b: &dyn WarpShape) -> bool {
+    let (a, b): (&dyn std::any::Any, &dyn std::any::Any) = (a, b);
+    std::ptr::addr_eq(a, b) && <dyn std::any::Any>::type_id(a) == <dyn std::any::Any>::type_id(b)
 }
 
 /// The identity as a shape writes it (`IDENTITY_SPLICED` is how it is spliced).
@@ -292,7 +299,7 @@ impl std::fmt::Debug for WorldWarp {
 
 impl PartialEq for WorldWarp {
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::addr_eq(self.shape, other.shape) && self.params == other.params
+        same_shape(self.shape, other.shape) && self.params == other.params
     }
 }
 
@@ -317,7 +324,7 @@ impl WorldWarp {
     /// Finite parameters, and the installed shape: the shaders were built with no other.
     pub fn is_valid(&self) -> bool {
         self.params.iter().all(|v| v.is_finite())
-            && installed().is_some_and(|s| std::ptr::addr_eq(s, self.shape))
+            && installed().is_some_and(|s| same_shape(s, self.shape))
     }
 
     /// Where the camera-relative point `p` is drawn.
@@ -579,7 +586,7 @@ mod tests {
     #[test]
     fn a_shape_is_installed_once() {
         let shape = bowl();
-        assert!(installed().is_some_and(|s| std::ptr::addr_eq(s, shape)));
+        assert!(installed().is_some_and(|s| same_shape(s, shape)));
         assert_eq!(install(shape), Err(InstallError::Installed));
     }
 
