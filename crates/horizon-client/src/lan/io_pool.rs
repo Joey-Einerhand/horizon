@@ -693,14 +693,11 @@ impl Conn {
         for body in bodies.drain(..) {
             let result = if body.prepared {
                 // A mod's rewriter sees published payloads too (`ConnWriter::rewritten_contents`).
-                match self.writer.rewritten_contents(&body.body) {
-                    Ok(Some(contents)) => {
+                self.writer.rewritten_contents(&body.body).map(|contents| {
+                    for contents in contents {
                         self.writer.frame_into(&contents, &mut self.out);
-                        Ok(())
                     }
-                    Ok(None) => Ok(()),
-                    Err(e) => Err(e),
-                }
+                })
             } else {
                 super::conn::frame_body_tallied(
                     &mut self.writer,

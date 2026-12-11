@@ -814,14 +814,16 @@ impl ConnWriter {
         self.rewriter_codecs = codecs;
     }
     /// Prepared `contents` (a body already through [`Self::contents`], as a published payload is) as
-    /// the rewriter leaves it: the same bytes when there is none or it doesn't want the packet,
-    /// `None` when it drops it, the rewritten packet's contents otherwise.
+    /// the rewriter leaves it, in order: the same bytes when there is none or it doesn't want the
+    /// packet, nothing when it drops it, and otherwise the contents of the bodies this connection's
+    /// client takes for the rewritten packet, as [`Self::for_client`] adapts them (none when an
+    /// older client has no such packet).
     pub fn rewritten_contents<'a>(
         &self,
         contents: &'a [u8],
-    ) -> Result<Option<std::borrow::Cow<'a, [u8]>>> {
+    ) -> Result<Vec<std::borrow::Cow<'a, [u8]>>> {
         if self.rewriter.is_none() {
-            return Ok(Some(std::borrow::Cow::Borrowed(contents)));
+            return Ok(vec![std::borrow::Cow::Borrowed(contents)]);
         }
         let threshold = if self.memory { None } else { self.threshold };
         let body = crate::frame::body(contents, threshold, &mut crate::frame::Inflater::default())?;
@@ -840,7 +842,7 @@ impl ConnWriter {
                 let mut r = crate::buf::Reader::new(body);
                 let id = r.varint()?;
                 let Some(up) = client.version.clientbound_id(crate::State::Play, id) else {
-                    return Ok(Some(std::borrow::Cow::Borrowed(contents)));
+                    return Ok(vec![std::borrow::Cow::Borrowed(contents)]);
                 };
                 let mut out = Vec::with_capacity(body.len() + 1);
                 crate::buf::write_varint(&mut out, up);
@@ -850,22 +852,19 @@ impl ConnWriter {
             }
         };
         Ok(match self.rewritten(body)? {
-            None => None,
-            Some(std::borrow::Cow::Borrowed(_)) => Some(std::borrow::Cow::Borrowed(contents)),
+            None => Vec::new(),
+            Some(std::borrow::Cow::Borrowed(_)) => vec![std::borrow::Cow::Borrowed(contents)],
+            // A rewriter may make another packet than the payload it read, whose layout differs
+            // by release: an older client's bodies are adapted as `for_client` adapts them.
             Some(std::borrow::Cow::Owned(packet)) => {
-                let packet = match &self.older_client {
-                    None => packet,
-                    Some(client) => {
-                        match client
-                            .version
-                            .clientbound_body_down(crate::State::Play, packet)
-                        {
-                            Some(packet) => packet,
-                            None => return Ok(None),
-                        }
-                    }
+                let bodies = match &self.older_client {
+                    None => vec![packet],
+                    Some(client) => client.clientbound_all(&packet)?,
                 };
-                Some(std::borrow::Cow::Owned(self.contents(&packet)?))
+                bodies
+                    .iter()
+                    .map(|body| Ok(std::borrow::Cow::Owned(self.contents(body)?)))
+                    .collect::<Result<_>>()?
             }
         })
     }
@@ -1119,7 +1118,7 @@ mod tests {
         w.set_rewriter(Arc::new(Mark), None);
         assert!(w.rewritten_contents(&prepared).is_err());
         w.set_rewriter(Arc::new(Mark), Some(codecs.clone()));
-        let out = w.rewritten_contents(&prepared).unwrap().unwrap();
+        let out = w.rewritten_contents(&prepared).unwrap().remove(0);
         let body = match crate::frame::body(
             &out,
             if w.memory { None } else { w.threshold },
@@ -1172,10 +1171,10 @@ mod tests {
         let older_id = crate::buf::Reader::new(&down).varint().unwrap();
         assert_ne!(older_id, crate::ids::play::clientbound::CUSTOM_PAYLOAD);
         let mut w = writer(false);
-        w.older_client = Some(Arc::new(crate::adapter::ClientSession::new(version)));
+        w.older_client = Some(Arc::new(crate::adapter::ClientSession::in_play(version)));
         w.set_rewriter(Arc::new(Mark), None);
         let prepared = w.contents(&down).unwrap();
-        let out = w.rewritten_contents(&prepared).unwrap().unwrap();
+        let out = w.rewritten_contents(&prepared).unwrap().remove(0);
         let threshold = if w.memory { None } else { w.threshold };
         let body = match crate::frame::body(&out, threshold, &mut crate::frame::Inflater::default())
             .unwrap()
@@ -1193,6 +1192,66 @@ mod tests {
         assert!(matches!(packet, Clientbound::CustomPayload(p) if p.data == [1, 2, 7]));
     }
 
+    /// A rewriter that turns an older client's published payload into another packet, whose
+    /// layout differs by release (an entity's velocity): the prepared route adapts it to the
+    /// client's release as `for_client` does, not only its id.
+    #[test]
+    fn a_rewritten_payload_becomes_the_older_clients_own_packet() {
+        use crate::packets::custom_payload::CustomPayload;
+        use crate::packets::play::{AddEntity, Clientbound};
+        fn spawn() -> Clientbound {
+            Clientbound::AddEntity(AddEntity {
+                id: 5,
+                uuid: 9,
+                kind: 100,
+                position: [1.5, 64.0, -3.25],
+                velocity: [0.25, 0.5, -0.125],
+                pitch: 0,
+                yaw: 64,
+                head_yaw: 64,
+                data: 0,
+            })
+        }
+        struct Spawn;
+        impl ClientboundRewriter for Spawn {
+            fn wants(&self, id: i32) -> bool {
+                id == crate::ids::play::clientbound::CUSTOM_PAYLOAD
+            }
+            fn rewrite(&self, packet: &mut Clientbound) -> bool {
+                *packet = spawn();
+                true
+            }
+        }
+        let version = crate::adapter::ServerVersion::V1_21_4;
+        let session = Arc::new(crate::adapter::ClientSession::in_play(version));
+        let payload = Clientbound::CustomPayload(CustomPayload {
+            channel: "test:small".into(),
+            data: vec![1, 2],
+        })
+        .encode();
+        let down = version
+            .clientbound_body_down(crate::State::Play, payload)
+            .unwrap();
+        let mut w = writer(false);
+        w.older_client = Some(session.clone());
+        w.set_rewriter(Arc::new(Spawn), None);
+        let prepared = w.contents(&down).unwrap();
+        let out = w.rewritten_contents(&prepared).unwrap();
+        let expected: Vec<_> = session
+            .clientbound_all(&spawn().encode())
+            .unwrap()
+            .iter()
+            .map(|body| w.contents(body).unwrap())
+            .collect();
+        assert!(!expected.is_empty());
+        assert_eq!(out.iter().map(|c| c.to_vec()).collect::<Vec<_>>(), expected);
+        // Not just the id renumbered: the older layout differs from this release's.
+        let renumbered = version
+            .clientbound_body_down(crate::State::Play, spawn().encode())
+            .unwrap();
+        assert_ne!(expected[0], w.contents(&renumbered).unwrap());
+    }
+
     /// Prepared contents, compressed or not, go through the rewriter as a body does: rewritten,
     /// dropped, or the same bytes when it doesn't want them.
     #[test]
@@ -1205,12 +1264,12 @@ mod tests {
             )
             .unwrap();
         assert!(matches!(
-            w.rewritten_contents(&center).unwrap(),
-            Some(std::borrow::Cow::Borrowed(_))
+            w.rewritten_contents(&center).unwrap()[..],
+            [std::borrow::Cow::Borrowed(_)]
         ));
         w.set_rewriter(Arc::new(EastAndQuiet), None);
         assert!(
-            matches!(w.rewritten_contents(&center).unwrap(), Some(std::borrow::Cow::Borrowed(b)) if b == &center[..])
+            matches!(&w.rewritten_contents(&center).unwrap()[..], [std::borrow::Cow::Borrowed(b)] if *b == &center[..])
         );
         let block = Clientbound::BlockUpdate(BlockUpdate {
             pos: [6, 64, 2],
@@ -1223,12 +1282,12 @@ mod tests {
         })
         .encode();
         let prepared = w.contents(&block).unwrap();
-        let out = w.rewritten_contents(&prepared).unwrap().unwrap();
+        let out = w.rewritten_contents(&prepared).unwrap().remove(0);
         assert_eq!(&out[..], &w.contents(&moved).unwrap()[..]);
         // Over the threshold the contents are compressed: still read and rewritten.
         w.threshold = Some(1);
         let prepared = w.contents(&block).unwrap();
-        let out = w.rewritten_contents(&prepared).unwrap().unwrap();
+        let out = w.rewritten_contents(&prepared).unwrap().remove(0);
         assert_eq!(&out[..], &w.contents(&moved).unwrap()[..]);
         let sound = Clientbound::Sound(Sound {
             sound: (1, None),
@@ -1244,7 +1303,7 @@ mod tests {
         assert!(
             w.rewritten_contents(&w.contents(&sound).unwrap())
                 .unwrap()
-                .is_none()
+                .is_empty()
         );
     }
 

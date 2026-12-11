@@ -96,6 +96,13 @@ pub fn places_mut(packet: &mut Clientbound, mut visit: impl FnMut(Place<'_>)) {
             for (_, _, value) in &mut p.values {
                 match value {
                     Value::Pos(pos) | Value::OptPos(Some(pos)) => visit(Place::Block(pos)),
+                    // A trail's target and a vibration's block, as in `LevelParticles`.
+                    Value::Particle(particle) => particle_places(particle, &mut visit),
+                    Value::Particles(particles) => {
+                        for particle in particles {
+                            particle_places(particle, &mut visit);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -302,11 +309,52 @@ mod tests {
                 (8, 0, Value::Pos([1, 2, 3])),
                 (9, 0, Value::OptPos(Some([4, 5, 6]))),
                 (10, 0, Value::OptPos(None)),
+                (
+                    11,
+                    0,
+                    Value::Particle(Particle {
+                        id: 0,
+                        data: Some(ParticleData::Trail([5.0, 64.0, 0.0], 0, 20)),
+                    }),
+                ),
+                (
+                    12,
+                    0,
+                    Value::Particles(vec![
+                        Particle {
+                            id: 0,
+                            data: Some(ParticleData::Trail([1.0, 64.0, 0.0], 0, 20)),
+                        },
+                        Particle {
+                            id: 0,
+                            data: Some(ParticleData::Vibration {
+                                source: PositionSource::Block([2, 64, 0]),
+                                ticks: 5,
+                            }),
+                        },
+                    ]),
+                ),
             ],
         });
-        assert_eq!(shift(&mut data), 2);
-        assert!(matches!(&data, Clientbound::SetEntityData(d)
-            if d.values[0].2 == Value::Pos([17, 2, 3]) && d.values[1].2 == Value::OptPos(Some([20, 5, 6]))));
+        assert_eq!(shift(&mut data), 5);
+        let Clientbound::SetEntityData(d) = &data else {
+            unreachable!()
+        };
+        assert_eq!(d.values[0].2, Value::Pos([17, 2, 3]));
+        assert_eq!(d.values[1].2, Value::OptPos(Some([20, 5, 6])));
+        assert_eq!(
+            d.values[3].2,
+            Value::Particle(Particle {
+                id: 0,
+                data: Some(ParticleData::Trail([21.0, 64.0, 0.0], 0, 20)),
+            })
+        );
+        assert!(matches!(&d.values[4].2, Value::Particles(p)
+        if p[0].data == Some(ParticleData::Trail([17.0, 64.0, 0.0], 0, 20))
+            && p[1].data == Some(ParticleData::Vibration {
+                source: PositionSource::Block([18, 64, 0]),
+                ticks: 5,
+            })));
 
         let mut biomes = Clientbound::ChunksBiomes(ChunksBiomes {
             chunks: vec![
