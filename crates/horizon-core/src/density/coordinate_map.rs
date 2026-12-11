@@ -1,9 +1,9 @@
 //! A level's horizontal coordinate map: where its noises are read for a block column.
 //!
 //! Vanilla reads every noise at the block's own X and Z. A level with a map reads its X/Z noise
-//! leaves (noise, shifted noise, shifts, blended noise, end islands, X and Z gradients) at the
-//! map's answer instead, while everything above them (caches, interpolation, splines, the
-//! router's fields) keeps working on the block's real position. A world whose X wraps, such as
+//! leaves (noise, shifted noise, shifts, blended noise, end islands, distance to point, X and Z
+//! gradients) at the map's answer instead, while everything above them (caches, interpolation,
+//! splines, the router's fields) keeps working on the block's real position. A world whose X wraps, such as
 //! a ringworld, maps each column onto a circle of the noise plane, so its terrain, climate and
 //! biomes join where X wraps.
 //!
@@ -191,7 +191,41 @@ mod tests {
         let mut graph = DensityGraph::new();
         let id = gradient_x(&mut graph);
         let mut plain = DensityCompiler::new(graph).with_coordinate_map(None);
-        let sampler = plain.get_sampler(id).unwrap();
-        assert!(!format!("{sampler:?}").contains("MappedSampler"));
+        let mut context = SamplerContext::default();
+        let a = plain
+            .get_sampler(id)
+            .unwrap()
+            .sample_value(&mut context, [10, 0, 90])
+            .unwrap();
+        assert!((a - 0.1).abs() < 0.02, "{a}");
+    }
+
+    /// Distance to a point reads X and Z, so a mapped level reads it at the mapped column too:
+    /// with the swap map, the distance at (10, 90) is the flat distance at (90, 10).
+    #[test]
+    fn a_mapped_distance_to_point_reads_at_the_mapped_column() {
+        use crate::density::DistanceMetric;
+        let mut graph = DensityGraph::new();
+        let id = graph
+            .insert(GraphNode::DistanceToPoint {
+                point: [100, 0, 0],
+                metric: DistanceMetric::EuclideanSquared,
+            })
+            .unwrap();
+        let mut flat = DensityCompiler::new(graph.clone());
+        let mut mapped = DensityCompiler::new(graph).with_coordinate_map(Some(Arc::new(Swap)));
+        let mut context = SamplerContext::default();
+        let flat_at_swap = flat
+            .get_sampler(id)
+            .unwrap()
+            .sample_value(&mut context, [90, 0, 10])
+            .unwrap();
+        let mapped_here = mapped
+            .get_sampler(id)
+            .unwrap()
+            .sample_value(&mut context, [10, 0, 90])
+            .unwrap();
+        assert_eq!(mapped_here, flat_at_swap);
+        assert_eq!(mapped_here, 200.0);
     }
 }

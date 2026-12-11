@@ -400,6 +400,7 @@ struct Recipe {
     stem: Value,
     with_structures: bool,
     regions: Option<Arc<RegionLayout>>,
+    coordinate_map: Option<Arc<dyn horizon_core::density::CoordinateMap>>,
 }
 /// Carver origins whose biome is kept.
 const CARVER_CACHE_LIMIT: usize = 65536;
@@ -2404,6 +2405,7 @@ where
             recipe.with_structures,
             recipe.regions.clone(),
             None,
+            recipe.coordinate_map.clone(),
         ))
     }
     fn mod_mobs_at(&self, pos: ChunkPos) -> Option<bool> {
@@ -3279,6 +3281,7 @@ impl OverworldGenerator {
                 stem: stem.clone(),
                 with_structures,
                 regions: regions.clone(),
+                coordinate_map: coordinate_map.clone(),
             })
         });
         let pipeline: Arc<dyn SeededPipeline> = if settings_json["legacy_random_source"]

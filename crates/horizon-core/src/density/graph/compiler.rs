@@ -184,7 +184,8 @@ impl DensityCompiler {
             GraphNode::Noise { .. }
             | GraphNode::OffsetNoise { .. }
             | GraphNode::BlendedNoise(_)
-            | GraphNode::EndIslands => true,
+            | GraphNode::EndIslands
+            | GraphNode::DistanceToPoint { .. } => true,
             GraphNode::Gradient { axis, .. } => !matches!(axis, crate::geometry::Axis::Y),
             _ => false,
         };
