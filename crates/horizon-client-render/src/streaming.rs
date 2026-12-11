@@ -3899,9 +3899,31 @@ impl Ranges<'_> {
             || self.in_extra(x, z, margin)
             || self.in_band(x, z, margin)
     }
-    /// Within `margin` of the pregeneration band.
+    /// Within `margin` of the pregeneration band, at any position naming stored chunk (`x`, `z`).
+    /// A band can reach much farther past the stored chunks than [`IMAGE_REACH`] (a wide square
+    /// or circle across an aliased edge), so its aliases are asked out to the band's far edge.
     fn in_band(&self, x: i32, z: i32, margin: i32) -> bool {
-        self.band.is_some_and(|b| b.within(x, z, margin))
+        let Some(band) = self.band else {
+            return false;
+        };
+        if band.within(x, z, margin) {
+            return true;
+        }
+        if !self.alias.is_some() {
+            return false;
+        }
+        let reach = [band.x0, band.x1, band.z0, band.z1]
+            .into_iter()
+            .map(|v| v.unsigned_abs())
+            .max()
+            .unwrap_or(0)
+            .saturating_add(margin.unsigned_abs())
+            .min(i32::MAX as u32) as i32;
+        let mut hit = false;
+        self.alias.aliases_near(x, z, reach, |(ax, az)| {
+            hit = hit || band.within(ax, az, margin);
+        });
+        hit
     }
     /// Within `margin` of an extra area's square (Chebyshev distance, as
     /// vanilla's ticket levels spread).
@@ -6290,6 +6312,43 @@ mod tests {
     /// edge from one is kept as its alias beside the area is: a player at chunk 1 of a level
     /// whose X repeats every 64 chunks keeps chunk 63 (its alias -1) and a forced chunk at 0 keeps
     /// 63 meshed and loaded, as an endless level keeps -1.
+    /// A pregeneration band wider than the image reach across an aliased edge still asks for the
+    /// stored chunks its far aliases name: on a 64-chunk X repeat, a square band over X 63..=127
+    /// needs stored X 50 (its alias 114), and a circle shifted to X 1..=255 needs stored X 0 (its
+    /// alias 128).
+    #[test]
+    fn a_wide_band_across_an_aliased_edge_reaches_its_far_aliases() {
+        let alias = LevelAlias::new(Some(Arc::new(horizon_core::chunk_alias::RepeatX(64))));
+        let forced = HashSet::new();
+        let ranges = |band| Ranges {
+            center: (0, 0),
+            radius: -1,
+            extra: &[],
+            forced: &forced,
+            cover: None,
+            forced_cover: None,
+            band: Some(band),
+            alias: &alias,
+        };
+        let square = Band {
+            x0: 63,
+            x1: 127,
+            z0: 968,
+            z1: 1032,
+            circle: None,
+        };
+        assert!(ranges(&square).in_range(50, 1000, 0));
+        assert!(!ranges(&square).in_range(50, 900, 0));
+        let circle = Band {
+            x0: 1,
+            x1: 255,
+            z0: 860,
+            z1: 880,
+            circle: Some(((128, 1000), 128)),
+        };
+        assert!(ranges(&circle).in_range(0, 873, 0));
+    }
+
     #[test]
     fn an_area_beside_an_aliased_edge_keeps_the_chunks_across_it() {
         let alias = LevelAlias::new(Some(Arc::new(horizon_core::chunk_alias::RepeatX(64))));
