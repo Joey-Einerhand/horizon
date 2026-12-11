@@ -3807,8 +3807,8 @@ impl Ranges<'_> {
     /// `distance`, or the band's nearer priority close to it.
     fn priority(&self, x: i32, z: i32) -> i64 {
         let own = self.distance(x, z);
-        match self.band {
-            Some(band) if band.within(x, z, 4) => own.min(band.priority(x, z)),
+        match (self.band, self.band_image(x, z, 4)) {
+            (Some(band), Some((x, z))) => own.min(band.priority(x, z)),
             _ => own,
         }
     }
@@ -3888,17 +3888,20 @@ impl Ranges<'_> {
             || self.in_band(x, z, margin)
     }
     /// Within `margin` of the pregeneration band, at any position naming stored chunk (`x`, `z`).
-    /// A band can reach much farther past the stored chunks than [`IMAGE_REACH`] (a wide square
-    /// or circle across an aliased edge), so its aliases are asked out to the band's far edge.
     fn in_band(&self, x: i32, z: i32, margin: i32) -> bool {
-        let Some(band) = self.band else {
-            return false;
-        };
+        self.band_image(x, z, margin).is_some()
+    }
+    /// The position naming stored chunk (`x`, `z`) within `margin` of the pregeneration band:
+    /// itself, or an alias. A band can reach much farther past the stored chunks than
+    /// [`IMAGE_REACH`] (a wide square or circle across an aliased edge), so its aliases are asked
+    /// out to the band's far edge.
+    fn band_image(&self, x: i32, z: i32, margin: i32) -> Option<(i32, i32)> {
+        let band = self.band?;
         if band.within(x, z, margin) {
-            return true;
+            return Some((x, z));
         }
         if !self.alias.is_some() {
-            return false;
+            return None;
         }
         let reach = [band.x0, band.x1, band.z0, band.z1]
             .into_iter()
@@ -3907,11 +3910,13 @@ impl Ranges<'_> {
             .unwrap_or(0)
             .saturating_add(margin.unsigned_abs())
             .min(i32::MAX as u32) as i32;
-        let mut hit = false;
+        let mut image = None;
         self.alias.aliases_near(x, z, reach, |(ax, az)| {
-            hit = hit || band.within(ax, az, margin);
+            if image.is_none() && band.within(ax, az, margin) {
+                image = Some((ax, az));
+            }
         });
-        hit
+        image
     }
     /// Within `margin` of an extra area's square (Chebyshev distance, as
     /// vanilla's ticket levels spread).
