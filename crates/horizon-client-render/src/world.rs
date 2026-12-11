@@ -153,7 +153,8 @@ pub struct World {
     /// Each chest's `ContainerOpenersCounter`: opener count and largest
     /// interaction range.
     pub chest_openers: FxHashMap<(i32, i32, i32), (i32, f64)>,
-    /// `BaseContainerBlockEntity.name`: custom names of container block entities.
+    /// `BaseContainerBlockEntity.name`: custom names of container block entities, keyed by
+    /// stored position ([`Self::block_name`] and [`Self::set_block_name`] map a position first).
     pub block_names: FxHashMap<(i32, i32, i32), horizon_core::nbt::Tag>,
     /// States (by id) whose writes are recorded in `watched_writes` (sculk
     /// blocks, which need a block entity).
@@ -879,6 +880,27 @@ impl World {
     /// The tag a modelled block entity was loaded or set with: the fields
     /// Horizon keeps outside its model (`components`, `lock`, a container's
     /// name) survive on it for a save or a loot roll.
+    /// The custom name of the container at `key`, whichever alias names it.
+    pub fn block_name(&self, key: (i32, i32, i32)) -> Option<&horizon_core::nbt::Tag> {
+        self.block_names.get(&self.block_entities.stored(key))
+    }
+    /// Sets or clears the custom name of the container at `key` (at its stored position).
+    /// Whether it changed.
+    pub fn set_block_name(
+        &mut self,
+        key: (i32, i32, i32),
+        name: Option<horizon_core::nbt::Tag>,
+    ) -> bool {
+        let key = self.block_entities.stored(key);
+        if self.block_names.get(&key) == name.as_ref() {
+            return false;
+        }
+        match name {
+            Some(name) => self.block_names.insert(key, name),
+            None => self.block_names.remove(&key),
+        };
+        true
+    }
     pub fn block_entity_source(&self, key: (i32, i32, i32)) -> Option<&horizon_core::nbt::Tag> {
         let key = self.block_entities.stored(key);
         self.chunks
@@ -1174,6 +1196,17 @@ mod tests {
         for x in [3, 67, -61] {
             assert!(world.block_lock((x, 70, 4)).is_some(), "lock at x {x}");
         }
+        // A custom name set at one copy names every copy; clearing it at another clears it.
+        assert!(world.set_block_name((-61, 70, 4), Some(Tag::String("Box".into()))));
+        for x in [3, 67, -61] {
+            assert_eq!(
+                world.block_name((x, 70, 4)),
+                Some(&Tag::String("Box".into()))
+            );
+        }
+        assert!(!world.set_block_name((3, 70, 4), Some(Tag::String("Box".into()))));
+        assert!(world.set_block_name((67, 70, 4), None));
+        assert!(world.block_name((3, 70, 4)).is_none());
         // So does a components map set at another.
         let mut components = Compound::new();
         let mut map = Compound::new();

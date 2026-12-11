@@ -3262,7 +3262,11 @@ impl Streaming {
     /// `take_loaded_tickets`.
     pub fn load_forced(&mut self, commanded: HashSet<(i32, i32)>, tickets: Vec<ModTicket>) {
         self.mod_tickets = ModTickets::from_saved(tickets);
-        self.commanded = commanded;
+        // Kept by stored chunk, as `set_forced` keeps them.
+        self.commanded = commanded
+            .into_iter()
+            .map(|(x, z)| self.stored(x, z))
+            .collect();
         self.forced.clear();
         let held: Vec<_> = self.commanded.iter().copied().collect();
         for chunk in held {
@@ -3338,12 +3342,14 @@ impl Streaming {
     ) {
         for x in x0..=x1 {
             for z in z0..=z1 {
+                // Kept by stored chunk: an area may be named at any alias.
+                let key = self.stored(x, z);
                 let changed = if forced {
-                    self.commanded.insert((x, z))
+                    self.commanded.insert(key)
                 } else {
-                    self.commanded.remove(&(x, z))
+                    self.commanded.remove(&key)
                 };
-                self.settle((x, z));
+                self.settle(key);
                 each(x, z, changed);
             }
         }
@@ -3356,6 +3362,7 @@ impl Streaming {
     /// ranked before.
     fn rank_forced(&mut self, x0: i32, z0: i32, x1: i32, z1: i32) {
         for (x, z) in horizon_world::worldgen::decoration_order::forced_order(x0, z0, x1, z1) {
+            let (x, z) = self.stored(x, z);
             self.decoration_order.rank_or_append(x, z);
         }
     }

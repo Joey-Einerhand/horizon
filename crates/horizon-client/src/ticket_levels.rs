@@ -648,7 +648,7 @@ pub struct ChunkTickets {
 
 impl ChunkTickets {
     /// Give these tickets their level's chunk alias (`horizon_core::chunk_alias`). A different
-    /// alias computes the levels again at the next update.
+    /// alias computes the levels again now, from the sources held (if any).
     pub fn set_alias(&mut self, alias: &LevelAlias) {
         if !self.alias.same(alias) {
             self.alias = alias.clone();

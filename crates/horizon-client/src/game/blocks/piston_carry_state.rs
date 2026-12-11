@@ -65,7 +65,7 @@ pub(super) fn take_position_data(world: &mut World, from: Pos) -> Compound {
 }
 pub(super) fn land_position_data(world: &mut World, at: Pos, data: &Compound) {
     if let Some(name) = data.get(&"Name".into()) {
-        world.block_names.insert(at, name.clone());
+        world.set_block_name(at, Some(name.clone()));
     }
     let pending_loot = data
         .get(&"PendingLoot".into())
@@ -164,7 +164,7 @@ impl Game<'_> {
                     if self.world.block_entities.get(&at).is_none() {
                         self.world
                             .set_block_entity_extras(at, BlockEntityExtras::default());
-                        self.world.block_names.remove(&at);
+                        self.world.set_block_name(at, None);
                         self.hoppers.remove(&at);
                     }
                     self.mark_block_entity_updated(at);

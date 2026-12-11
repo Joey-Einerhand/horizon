@@ -215,7 +215,7 @@ impl Kept {
             generation: world.block_entities.generation(&pos),
             attachments: world.block_entities.attachments(pos).cloned(),
             hopper: hoppers.get(&pos).copied(),
-            name: world.block_names.get(&pos).cloned(),
+            name: world.block_name(pos).cloned(),
             extras: world.block_entity_extras(pos),
             gateway: gateways.get(&[pos.0, pos.1, pos.2]).copied(),
             ticker: world.block_entities.ticker_registration(&pos),
@@ -994,7 +994,7 @@ impl Game<'_> {
                 }
             } else if was == WATER_CAULDRON && now != WATER_CAULDRON {
                 self.journal_remove_block_entity(key);
-                self.world.block_names.remove(&key);
+                self.world.set_block_name(key, None);
                 self.world.forget_block_entity_source(key);
             }
         }
@@ -1272,10 +1272,7 @@ impl Game<'_> {
             self.world
                 .block_entities
                 .put_back_attachments(pos, kept.generation, kept.attachments);
-            match kept.name {
-                Some(name) => self.world.block_names.insert(pos, name),
-                None => self.world.block_names.remove(&pos),
-            };
+            self.world.set_block_name(pos, kept.name);
             self.world.set_block_entity_extras(pos, kept.extras);
             match kept.hopper {
                 Some(hopper) => self.hoppers.insert(pos, hopper),
