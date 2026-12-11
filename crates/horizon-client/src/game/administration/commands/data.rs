@@ -1324,7 +1324,7 @@ impl Game<'_> {
                 Tag::Int(self.hopper_cooldown(key)),
             );
         }
-        if let (Some(custom), Tag::Compound(map)) = (self.world.block_names.get(&key), &mut tag) {
+        if let (Some(custom), Tag::Compound(map)) = (self.world.block_name(key), &mut tag) {
             map.entry("CustomName".into())
                 .or_insert_with(|| custom.clone());
         }
