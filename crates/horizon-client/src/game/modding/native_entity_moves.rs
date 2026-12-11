@@ -3,7 +3,7 @@
 //! teleport, rotation, head yaw, facing, size and pushes. Writes move the
 //! entity as `/tp` and `/rotate` do, so clients see it as they see those.
 //! Reads return `None`, writes false, for a stale handle or on a client.
-use super::entity::{Entity as _, EntityHandle, with_entity_mut};
+use super::entity::{Entity as _, EntityHandle, with_entity, with_entity_mut};
 use super::{
     Dim, Game,
     commands::{Target, entity_pitch},
@@ -47,9 +47,13 @@ impl Game<'_> {
     }
     /// Moves the entity `offset` whole blocks with what it is tied to: what rides it, the blocks it
     /// remembers (a mob's home, bed and meeting bell, a bee's hive and flower, ...) and the
-    /// knot its leash is tied to, so nothing it holds breaks. Its motion is kept and its path given up.
-    /// False for a player, a rider (move its vehicle), wall-mounted entities and dragon parts, a
-    /// destination outside the world's bounds, a stale handle, or on a client.
+    /// knot its leash is tied to, so nothing it holds breaks. Its motion is kept (a cart's too,
+    /// unclamped) and its path given up. A guest riding it still gets the vehicle's teleport
+    /// packet, as `/tp` sends one (`Entity.sendTeleportTransitionToRidingPlayers`): that client
+    /// drives the vehicle itself, so without it its next `MoveVehicle` would undo the move.
+    /// False for a player, a rider (move its vehicle), wall-mounted entities, dragon parts, a
+    /// leash knot or a fishing hook (no placement this call could move), a destination outside
+    /// the world's bounds, a stale handle, or on a client.
     pub(super) fn entity_move_by(&mut self, entity: EntityRef, offset: [i32; 3]) -> bool {
         let Some(t) = self.native_entity_target(entity) else {
             return false;
@@ -61,6 +65,8 @@ impl Game<'_> {
                 | Target::Frame(_)
                 | Target::Painting(_)
                 | Target::DragonPart(_)
+                | Target::Hook(_)
+                | Target::Knot(_)
         ) {
             return false;
         }
@@ -80,13 +86,15 @@ impl Game<'_> {
             return false;
         }
         // The mobs that move: this one, if it is a mob, and every mob riding it, however deep.
+        // The walk is bounded by the mob count, not a fixed depth, so a chain the mount API
+        // allows (any acyclic depth) is covered whole; a cycle stops at the bound.
         let root = super::native_entities::target_id(t);
         let moved: Vec<u32> = self
             .mobs
             .iter()
             .filter(|m| {
                 let mut at = Some(m.id);
-                for _ in 0..16 {
+                for _ in 0..=self.mobs.len() {
                     if at.is_none() || at == root {
                         break;
                     }
@@ -100,13 +108,28 @@ impl Game<'_> {
             })
             .map(|m| m.id)
             .collect();
+        // A leashed boat's own knot moves with it, as a moved mob's does below.
+        let mut knots = Vec::new();
+        if let Target::Boat(id) = t
+            && let Some(boat) = self.boats.iter().find(|b| b.id == id)
+            && let Some(horizon_client::mobs::leash::Holder::Knot(fence)) = boat.leash
+        {
+            knots.push(fence);
+        }
         // A teleport in the entity's own level takes its passengers along and keeps its motion.
-        let motion = self.transition_motion(t);
+        // The motion is read unclamped (`transition_motion` clamps a cart's, as a `Keep`
+        // transition carries it): this call keeps the motion the entity had, cart included.
+        let motion = root.and_then(|id| {
+            self.in_target_level(t, |g| {
+                let h = g.native_walk_entity(id)?;
+                Some(with_entity!(g, h, e => e.velocity()))
+            })
+            .flatten()
+        });
         self.teleport_to(t, to, None, false);
         if let Some(motion) = motion {
             self.restore_transition_motion(t, motion);
         }
-        let mut knots = Vec::new();
         for mob in self.mobs.iter_mut().filter(|m| moved.contains(&m.id)) {
             mob.ai.nav.stop();
             shift_remembered(mob, offset);
@@ -114,15 +137,24 @@ impl Game<'_> {
                 knots.push(fence);
             }
         }
-        for fence in knots {
-            self.move_knot(fence, offset);
-        }
+        self.move_knots(knots, offset);
         true
     }
-    /// Moves the leash knot on the fence at `fence` `offset` blocks, with every leash tied to it.
-    fn move_knot(&mut self, fence: [i32; 3], offset: [i32; 3]) {
+    /// Moves each leash knot on the fences in `fences` `offset` blocks, with every leash tied
+    /// to it. One pass over the original coordinates, so a knot landing where another fence
+    /// stood is not moved twice, and the fence-to-id map is rekeyed to the new blocks.
+    fn move_knots(&mut self, fences: Vec<[i32; 3]>, offset: [i32; 3]) {
+        let mut originals: Vec<[i32; 3]> = Vec::new();
+        for fence in fences {
+            if !originals.contains(&fence) {
+                originals.push(fence);
+            }
+        }
+        if originals.is_empty() {
+            return;
+        }
         let moved = |at: &mut [i32; 3]| {
-            if *at == fence {
+            if originals.contains(at) {
                 for i in 0..3 {
                     at[i] += offset[i];
                 }
@@ -141,6 +173,16 @@ impl Game<'_> {
                 moved(at);
             }
         });
+        let mut rekeyed = Vec::new();
+        for fence in &originals {
+            if let Some(id) = self.knot_ids.remove(fence) {
+                rekeyed.push((fence, id));
+            }
+        }
+        for (fence, id) in rekeyed {
+            let to = [0, 1, 2].map(|i| fence[i] + offset[i]);
+            self.knot_ids.insert(to, id);
+        }
     }
     /// Sends the entity to `pos` in the level `dimension` (`Entity.teleport`
     /// with a portal's transition, `TeleportMotion::Keep`): the level opens if
@@ -411,15 +453,25 @@ impl Game<'_> {
 
 /// The blocks `mob` remembers, moved `offset` with it: its home, claimed bed and meeting bell, a
 /// copper golem's opened chest, the jukebox it dances to, the repellent it shuns, a bee's hive and
-/// flower, the bed a villager lies in and an allay's jukebox.
+/// flower, the bed a villager lies in and an allay's jukebox. A villager's brain (and the
+/// memories saved for a brain not yet built) move too, TTLs kept: its tick mirrors them back
+/// onto the fields above, so moving only those would revert next tick.
 fn shift_remembered(mob: &mut horizon_client::mobs::Mob, offset: [i32; 3]) {
-    let moved = |pos: &mut Option<[i32; 3]>| {
-        if let Some(pos) = pos {
-            for i in 0..3 {
-                pos[i] += offset[i];
-            }
+    fn shift(pos: &mut [i32; 3], offset: [i32; 3]) {
+        for i in 0..3 {
+            pos[i] += offset[i];
         }
-    };
+    }
+    fn moved(pos: &mut Option<[i32; 3]>, offset: [i32; 3]) {
+        if let Some(pos) = pos {
+            shift(pos, offset);
+        }
+    }
+    // The restriction centre (`Mob.homePosition`, radius kept, cleared home kept cleared).
+    let radius = mob.ai.home.map_or(-1, |(_, r)| r);
+    let home = mob.ai.home_position();
+    mob.ai
+        .restore_home([0, 1, 2].map(|i| home[i] + offset[i]), radius);
     let extra = &mut mob.extra;
     for pos in [
         &mut extra.home,
@@ -429,18 +481,66 @@ fn shift_remembered(mob: &mut horizon_client::mobs::Mob, offset: [i32; 3]) {
         &mut extra.party_jukebox,
         &mut extra.repellent,
     ] {
-        moved(pos);
+        moved(pos, offset);
+    }
+    for pos in &mut extra.positions {
+        shift(pos, offset);
     }
     if let Some(bee) = extra.bee.as_mut() {
-        moved(&mut bee.hive);
-        moved(&mut bee.flower);
+        moved(&mut bee.hive, offset);
+        moved(&mut bee.flower, offset);
     }
     if let Some(villager) = extra.villager.as_mut() {
-        moved(&mut villager.sleeping_pos);
+        moved(&mut villager.sleeping_pos, offset);
+        if let Some(brain) = villager.brain.as_mut() {
+            shift_memories(&mut brain.mem, offset);
+        }
+        if let Some(saved) = villager.saved_memories.as_mut() {
+            shift_memories(saved, offset);
+        }
     }
     if let Some(allay) = extra.allay.as_mut() {
-        moved(&mut allay.jukebox);
+        moved(&mut allay.jukebox, offset);
     }
+}
+
+/// A villager brain's remembered blocks, moved `offset` (TTLs untouched, via `get_mut`); its
+/// path is given up, as the mob's navigation is.
+fn shift_memories(mem: &mut horizon_client::mobs::villager_brain::Memories, offset: [i32; 3]) {
+    use horizon_client::mobs::villager_brain::Tracker;
+    fn shift(pos: &mut [i32; 3], offset: [i32; 3]) {
+        for i in 0..3 {
+            pos[i] += offset[i];
+        }
+    }
+    for slot in [
+        &mut mem.home,
+        &mut mem.job_site,
+        &mut mem.potential_job_site,
+        &mut mem.meeting_point,
+        &mut mem.nearest_bed,
+        &mut mem.hiding_place,
+    ] {
+        if let Some(pos) = slot.get_mut() {
+            shift(pos, offset);
+        }
+    }
+    for slot in [&mut mem.secondary_job_site, &mut mem.doors_to_close] {
+        if let Some(list) = slot.get_mut() {
+            for pos in list.iter_mut() {
+                shift(pos, offset);
+            }
+        }
+    }
+    if let Some(walk) = mem.walk_target.get_mut()
+        && let Tracker::Block(pos) = &mut walk.target
+    {
+        shift(pos, offset);
+    }
+    if let Some(Tracker::Block(pos)) = mem.look_target.get_mut() {
+        shift(pos, offset);
+    }
+    mem.path.clear();
 }
 
 #[cfg(test)]
