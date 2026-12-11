@@ -51,7 +51,7 @@ impl Pending {
         block: &str,
     ) {
         let key = (pos[0], pos[1], pos[2]);
-        let name = world.block_names.get(&key).cloned();
+        let name = world.block_name(key).cloned();
         self.record(pos, entity, block, name, world.block_lock(key));
     }
     /// Remember what the block entity at `pos` copies into its own drop.
@@ -711,7 +711,7 @@ impl GameLevel<'_> {
         let at = [pos.x, pos.y, pos.z];
         let mut copied = Pending::default();
         if let Some(block_entity) = self.world.block_entities.get(&key) {
-            let name = self.world.block_names.get(&key).cloned();
+            let name = self.world.block_name(key).cloned();
             copied.record(
                 at,
                 block_entity,
@@ -918,7 +918,7 @@ impl GameLevel<'_> {
         }
         let entity = self.world.block_entities.remove(&key);
         self.positions.hoppers.remove(&key);
-        self.world.block_names.remove(&key);
+        self.world.set_block_name(key, None);
         self.world.forget_block_entity_source(key);
         let name = self.facts.get(old).name.clone();
         let kind = match &entity {
@@ -1781,7 +1781,7 @@ mod crafter_drop_name_tests {
                     "minecraft:stone"
                 );
                 assert_eq!(
-                    game.world.block_names.get(&key),
+                    game.world.block_name(key),
                     name.map(|n| Tag::String(n.into())).as_ref()
                 );
                 let entity = game

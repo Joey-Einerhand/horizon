@@ -876,9 +876,9 @@ impl BlockEntities {
     }
     /// What a save of the block entity at `pos` may key its output on: a new
     /// value after every change, or chance of one (each `&mut` it lends).
-    /// `pos` is a stored position ([`Self::stored`]), as a save's keys are.
+    /// `pos` may name any alias: it is mapped to its stored position.
     pub fn revision(&self, pos: &Pos) -> Option<u64> {
-        self.map.revision(pos)
+        self.map.revision(&self.stored(*pos))
     }
     pub fn get_mut(&mut self, pos: &Pos) -> Option<&mut BlockEntity> {
         let pos = &self.stored(*pos);
@@ -1044,9 +1044,10 @@ impl BlockEntities {
     pub fn release_broken(&mut self) {
         self.broken = None;
     }
-    /// The ticker registration of the block entity at `pos`, a stored position ([`Self::stored`]):
-    /// tickers are registered there.
+    /// The ticker registration of the block entity at `pos` (any alias of it): tickers are
+    /// registered at the stored position.
     pub fn ticker_registration(&self, pos: &Pos) -> TickerRegistration {
+        let pos = &self.stored(*pos);
         if let Some(&slot) = self.live.get(pos) {
             TickerRegistration::Live(slot)
         } else if let Some(&token) = self.pending.get(pos) {
@@ -1066,6 +1067,8 @@ impl BlockEntities {
         generation: u64,
         ticker: TickerRegistration,
     ) {
+        // Kept at the stored position, whichever alias the transaction journaled.
+        let pos = self.stored(pos);
         let is_mod = matches!(entity, BlockEntity::Mod(_));
         let shown = shows_box(&entity);
         self.replace_taken(pos);
@@ -2080,6 +2083,32 @@ mod tests {
         b.insert(r, test_block());
         b.clear();
         assert!(b.boxes.is_empty());
+    }
+
+    /// On an aliased level a transaction may journal a block entity at any alias: its ticker is
+    /// read there, and it is put back at its stored position, where every alias finds it.
+    #[test]
+    fn a_block_entity_restored_at_an_alias_is_back_at_its_stored_position() {
+        let mut b = level();
+        // X repeats every four chunks, 64 blocks.
+        b.set_alias(crate::chunk_map::tests::repeat_x(4));
+        let (stored, alias) = ((3, 70, 4), (67, 70, 4));
+        b.insert(stored, hopper());
+        assert_eq!(
+            b.ticker_registration(&alias),
+            b.ticker_registration(&stored)
+        );
+        assert_eq!(b.revision(&alias), b.revision(&stored));
+        let ticker = b.ticker_registration(&alias);
+        let generation = b.generation(&alias).expect("generation");
+        let entity = b.remove(&alias).expect("removed");
+        assert!(b.get(&stored).is_none());
+        b.restore_removed(alias, entity, generation, ticker);
+        for at in [stored, alias, (-61, 70, 4)] {
+            assert!(b.get(&at).is_some(), "{at:?}");
+            assert_eq!(b.generation(&at), Some(generation));
+        }
+        assert!(b.map.get(&stored).is_some(), "kept at the stored key");
     }
 
     #[test]
