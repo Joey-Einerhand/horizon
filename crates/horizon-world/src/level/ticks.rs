@@ -243,9 +243,19 @@ impl Ticks {
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> (Option<ChunkTicks>, Option<ChunkTicks>) {
         (self.blocks.remove_chunk(pos), self.fluids.remove_chunk(pos))
     }
-    /// Give these ticks their level's chunk alias (`World::set_alias`).
+    /// Give these ticks their level's chunk alias (`World::set_alias`). Block events queued
+    /// before it (a mod's level-load handler) are moved to their stored positions, and those that
+    /// now name one event are merged, as `ServerLevel.blockEvent` merges equal ones.
     pub fn set_alias(&mut self, alias: horizon_core::chunk_alias::LevelAlias) {
         self.alias = alias;
+        if self.block_events.is_empty() {
+            return;
+        }
+        let queued = std::mem::take(&mut self.block_events);
+        self.block_event_keys.clear();
+        for event in queued {
+            self.queue_block_event(event);
+        }
     }
     /// Where the level's players stand (`viewers`).
     pub fn set_viewers(&mut self, at: impl IntoIterator<Item = [f64; 2]>) {
@@ -498,6 +508,30 @@ mod tests {
         assert_eq!(
             ticks.stored(BlockPos::new(67, 5, 1)),
             BlockPos::new(3, 5, 1)
+        );
+    }
+
+    /// Block events a level-load handler queued before the level's alias reached its ticks move
+    /// to their stored positions when it does: two that name one block run once.
+    #[test]
+    fn block_events_queued_before_the_alias_merge_at_their_stored_position() {
+        let mut ticks = Ticks::new(0);
+        let event = |x| super::super::pistons::BlockEventData {
+            pos: BlockPos::new(x, 5, 1),
+            block: super::super::states::BlockId(0),
+            param_a: 1,
+            param_b: 2,
+            note_override: None,
+        };
+        assert!(ticks.queue_block_event(event(3)));
+        assert!(ticks.queue_block_event(event(67)));
+        ticks.set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
+            std::sync::Arc::new(RepeatX(4)),
+        )));
+        assert_eq!(ticks.block_events.len(), 1);
+        assert_eq!(
+            ticks.pop_block_event().map(|e| e.pos),
+            Some(BlockPos::new(3, 5, 1))
         );
     }
 
