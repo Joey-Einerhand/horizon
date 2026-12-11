@@ -689,6 +689,43 @@ mod tests {
             assert_eq!(rider.extra.mount, Some(20));
             assert!(game.entity_move_by(game.entity(20).unwrap(), [0, 0, 0]));
             assert!(!game.entity_move_by(game.entity(20).unwrap(), [40_000_000, 0, 0]));
+
+            // A villager's brain memories move with it (TTLs kept), so its next brain tick
+            // does not mirror the old bed, job site and meeting point back.
+            let mut villager = Mob::new(
+                22,
+                kind(game, "minecraft:villager"),
+                Vec3::new(0.5, 64.0, 0.5),
+                0.0,
+            );
+            villager.extra.villager = Some(Box::default());
+            villager.extra.home = Some([1, 64, 1]);
+            villager.extra.bed = Some([2, 64, 2]);
+            villager.extra.meeting = Some([3, 64, 3]);
+            horizon_client::mobs::villager_brain::init(&mut villager, 0, 0, 1);
+            villager
+                .extra
+                .villager
+                .as_mut()
+                .unwrap()
+                .brain
+                .as_mut()
+                .unwrap()
+                .mem
+                .potential_job_site
+                .set_ttl([4, 64, 4], 9);
+            game.mobs.push(villager);
+            assert!(game.entity_move_by(game.entity(22).unwrap(), [16, 0, 0]));
+            let villager = game.mobs.iter().find(|m| m.id == 22).unwrap();
+            assert_eq!(villager.extra.home, Some([17, 64, 1]));
+            assert_eq!(villager.extra.bed, Some([18, 64, 2]));
+            assert_eq!(villager.extra.meeting, Some([19, 64, 3]));
+            let mem = &villager.extra.villager.as_ref().unwrap().brain.as_ref().unwrap().mem;
+            assert_eq!(mem.job_site.value(), Some([17, 64, 1]));
+            assert_eq!(mem.home.value(), Some([18, 64, 2]));
+            assert_eq!(mem.meeting_point.value(), Some([19, 64, 3]));
+            assert_eq!(mem.potential_job_site.value(), Some([20, 64, 4]));
+            assert_eq!(mem.potential_job_site.ttl(), 9);
         });
     }
 
