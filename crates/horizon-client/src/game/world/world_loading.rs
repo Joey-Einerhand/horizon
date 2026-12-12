@@ -1470,6 +1470,8 @@ pub(super) fn make_streaming(
             res.threads(),
         )
     };
+    // The forced chunks below are kept by stored chunk.
+    streaming.set_alias(alias.clone());
     streaming.load_forced(
         save.load_forced_chunks(),
         save.load_mod_tickets(|id| mod_api::TicketController::from_id(id).map(|c| c.slot())),

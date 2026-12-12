@@ -142,7 +142,7 @@ impl Game<'_> {
         }
         let key = (pos[0], pos[1], pos[2]);
         self.journal_remove_block_entity(key);
-        self.hoppers.remove(&key);
+        self.hoppers.remove(&self.world.block_entities.stored(key));
         self.world.set_block_name(key, None);
         self.world.forget_block_entity_source(key);
         self.be_anims.gateway_servers.remove(&pos);
@@ -1309,7 +1309,7 @@ mod tests {
                 .block_entities
                 .insert((0, 64, 0), BlockEntity::Chest(vec![None; 27]));
             let dimension = game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
-                std::mem::replace(&mut guest.dimension, "minecraft:the_nether".to_owned())
+                std::mem::replace(&mut guest.dimension, "minecraft:the_nether".into())
             });
             assert!(!player.open_menu(game, chest).unwrap());
             {
