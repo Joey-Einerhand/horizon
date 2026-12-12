@@ -153,6 +153,8 @@ pub(super) struct Parked {
     /// Which of this level's chunks may hold a portal (`Game::find_portals`), kept per level:
     /// one cache asked by two levels in turn read every palette of both again each tick.
     pub(super) portal_sections: horizon_client::portal_sections::PortalSections,
+    /// `Portals::travel_sections` of this level.
+    pub(super) travel_sections: horizon_client::portal_sections::PortalSections,
     falling: horizon_client::join_seq::JoinList<FallingBlock, false>,
     paintings: horizon_client::join_seq::JoinList<horizon_client::entities::Painting>,
     item_frames: horizon_client::join_seq::JoinList<horizon_client::entities::ItemFrame>,
@@ -675,6 +677,14 @@ impl Levels {
         self.parked.values().map(|level| &level.streaming)
     }
 
+    /// Abort every parked level's generation, as a crash stop does for the
+    /// level in place (`Streaming::abort_generation_for_a_crash`).
+    pub(super) fn abort_parked_generation_for_a_crash(&mut self) {
+        for level in self.parked.values_mut() {
+            level.streaming.abort_generation_for_a_crash();
+        }
+    }
+
     /// The level not in place, in `dim`; a change through it cancels a queued close
     /// (`close_idle_levels`).
     pub(super) fn parked_mut(&mut self, dim: Dim) -> Option<&mut Parked> {
@@ -808,6 +818,7 @@ impl Game<'_> {
             Some(&self.save),
         )?;
         save.install_profession_snapshot(self.stations().professions.clone());
+        self.share_emergency(&streaming);
         if let Some(terrain) = &locator {
             terrain.set_mob_maps(self.mob_map_snapshot());
         }
@@ -820,12 +831,15 @@ impl Game<'_> {
         world.fast_lava = self.dimension_type_of(dim).fast_lava;
         world.infiniburn = Some(self.resolve_level_infiniburn(self.dimension_type_of(dim)));
         let tickets = ChunkTickets::with_saved_portal(save.load_portal_tickets());
+        // The level's alias reaches its ticks at once, before a level-load handler schedules any.
+        let mut block_ticks = self.levels.new_ticks(seed as i32);
+        block_ticks.set_alias(world.chunks.alias().clone());
         Ok(Parked {
             world,
             streaming,
             locator,
             save,
-            block_ticks: self.levels.new_ticks(seed as i32),
+            block_ticks,
             tick_chunks: Default::default(),
             tickets,
             random_tick_sections: Default::default(),
@@ -836,6 +850,7 @@ impl Game<'_> {
             end_areas: Vec::new(),
             end_tickets: Vec::new(),
             portal_sections: Default::default(),
+            travel_sections: Default::default(),
             falling: Default::default(),
             paintings: Default::default(),
             item_frames: Default::default(),
@@ -947,6 +962,10 @@ impl Game<'_> {
             }
         }
         loop {
+            if self.stopped_by_a_crash() {
+                log::warn!("Horizon: a worker panicked while the world was loading");
+                return;
+            }
             self.update_chunk_tickets();
             let levels = self.tickets.levels();
             let streaming = &self.streaming;
@@ -998,6 +1017,7 @@ impl Game<'_> {
         swap(&mut self.end.areas, &mut p.end_areas);
         swap(&mut self.end.tickets, &mut p.end_tickets);
         swap(&mut self.portals.sections, &mut p.portal_sections);
+        swap(&mut self.portals.travel_sections, &mut p.travel_sections);
         swap(&mut self.falling, &mut p.falling);
         swap(&mut self.paintings, &mut p.paintings);
         swap(&mut self.item_frames, &mut p.item_frames);
@@ -1302,7 +1322,7 @@ impl Game<'_> {
         } else {
             None
         };
-        let server = self.serving.is_some() || self.options.dedicated.is_some();
+        let server = self.is_logical_server();
         if server {
             self.run_requested_saves();
         }
@@ -1319,8 +1339,7 @@ impl Game<'_> {
             let _span = horizon_client::spans::guard("mods_server_tick_start");
             self.native_lifecycle_server_tick_start(running);
         }
-        let observe_level =
-            running.is_some() && (self.serving.is_some() || self.options.dedicated.is_some());
+        let observe_level = running.is_some() && server;
         let dims = self.levels_to_tick();
         let order = dims.clone();
         let n = dims.len();
@@ -1365,22 +1384,19 @@ impl Game<'_> {
                 break;
             }
             let tick_span = horizon_client::spans::guard("level_tick");
-            result = horizon_client::block_contact::in_level(
-                (self.serving.is_some() || self.options.dedicated.is_some()).then_some(dim.id()),
-                || {
-                    if paused {
-                        self.tick_lan(true);
-                        Ok(())
-                    } else if k == 0 {
-                        self.tick()
-                    } else {
-                        let running = running.unwrap_or_else(|| self.clock.world_runs());
-                        // ClientLevel.tick: the sky flash fades in a frozen level too.
-                        self.tick_weather_effects();
-                        self.tick_world(running)
-                    }
-                },
-            );
+            result = horizon_client::block_contact::in_level(server.then_some(dim.id()), || {
+                if paused {
+                    self.tick_lan(true);
+                    Ok(())
+                } else if k == 0 {
+                    self.tick()
+                } else {
+                    let running = running.unwrap_or_else(|| self.clock.world_runs());
+                    // ClientLevel.tick: the sky flash fades in a frozen level too.
+                    self.tick_weather_effects();
+                    self.tick_world(running)
+                }
+            });
             drop(tick_span);
             self.drain_entity_inside();
             if result.is_err() {
@@ -1511,28 +1527,20 @@ impl Game<'_> {
         result
     }
 
-    /// What `Game::tick` runs for a server's first level, after the window's lead.
+    /// What `Game::tick` runs for a server's first level.
+    ///
+    /// Only a logical server reaches this: its players are guests, swapped in for
+    /// their turns (`as_guest`), and the window's player is a client of it. A
+    /// connected client's copies of these shared parts (the clock's client
+    /// face, the weather levels, its time) move on the remote path instead.
     pub(super) fn tick_first_level(&mut self) -> Result<()> {
-        // Only a server ticks its own world from here: its players are guests, swapped in for
-        // their turns (`as_guest`), and the window's player is a client of it.
         self.ticks += 1;
         self.repro_tick();
-        let window = !self.is_logical_server();
-        if window {
-            self.track_experience_display();
-            self.tick_enchanting_book();
-        }
         // `/tick freeze` stops the world but not the player.
         let running = match self.level_pass.running {
             Some(running) => running,
             None => self.clock.world_runs(),
         };
-        if window {
-            // GameRenderer.tick: a wither's bar darkens the world, then fades;
-            // the activated item counts down.
-            self.boss_overlay.tick_darken(running);
-            self.tick_item_activation();
-        }
         span("mods_inventory_ticks", || self.native_inventory_ticks());
         if running {
             // `MinecraftServer.tickChildren`: `commandFunctions` runs before
@@ -1578,9 +1586,6 @@ impl Game<'_> {
             self.advance_clock();
             // `ServerLevel.tickTime`, once the clock has moved on.
             span("scheduled_functions", || self.run_scheduled_functions());
-        }
-        if window && self.use_delay > 0 {
-            self.use_delay -= 1;
         }
         self.tick_totem();
         self.update_totem_ready();
@@ -1689,7 +1694,7 @@ impl Game<'_> {
                 finished.push(*dim);
             }
         }
-        if finished.is_empty() || (self.serving.is_none() && self.options.dedicated.is_none()) {
+        if finished.is_empty() || !self.is_logical_server() {
             return Ok(());
         }
         let back = self.dim;
@@ -2182,6 +2187,27 @@ mod tests {
         game
     }
 
+    /// A client with no connection simulates nothing: its tick runs the
+    /// window lead only, so the world's time and entities stand still. The
+    /// authoritative ticks are a logical server's alone (`tick_server`).
+    #[test]
+    #[ignore = "daily"]
+    fn a_disconnected_clients_tick_runs_no_world() {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            game.world.game_time = 41;
+            game.spawn_primed_tnt(
+                horizon_core::position::BlockPos::new(0, 64, 0),
+                false,
+                None,
+                None,
+            );
+            let fuse = game.tnts[0].fuse;
+            game.tick().unwrap();
+            assert_eq!(game.world.game_time, 41);
+            assert_eq!(game.tnts[0].fuse, fuse);
+        });
+    }
+
     /// `WorldBorderCommand.setSize` from `/worldborder add` with a time: the
     /// new change lasts the ticks still running plus the argument
     /// (`getLerpTime() + time`), where `/worldborder set` replaces it.
@@ -2396,6 +2422,7 @@ mod tests {
             fire_ticks: 0,
             health: 0,
             fall_distance: 0,
+            gravity: 0,
             support: stand.support,
             flags: [false; 7],
             blocks: game.world.region_stamp([0; 3], [1; 3]).unwrap(),

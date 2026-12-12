@@ -634,6 +634,7 @@ impl Game<'_> {
             }
             Target::Fangs(id) => {
                 let owner = self.loaded_fangs_owner(&tag);
+                let owner_uuid = Self::fangs_owner_uuid(&tag);
                 let at = entity_nbt::position(&tag).ok_or_else(stale)?;
                 if let Some(i) = self.fangs.list.iter().position(|e| e.id == id) {
                     self.fangs.list.update(i, |f| {
@@ -642,6 +643,7 @@ impl Game<'_> {
                         f.warmup =
                             horizon_client::save::number(tag.get("Warmup")).unwrap_or(0) as i32;
                         f.owner = owner;
+                        f.owner_uuid = owner_uuid;
                     });
                 }
             }
@@ -993,8 +995,13 @@ impl Game<'_> {
         let name_changed = self.load_block_name(key, &new, &tag);
         let cooldown_changed = if name == "minecraft:hopper" {
             let state = super::super::machines::HopperState::load(&tag);
-            let changed = self.hoppers.get(&key).map_or(-1, |s| s.cooldown) != state.cooldown;
-            self.hoppers.insert(key, state);
+            let changed = self
+                .hoppers
+                .get(&self.world.block_entities.stored(key))
+                .map_or(-1, |s| s.cooldown)
+                != state.cooldown;
+            self.hoppers
+                .insert(self.world.block_entities.stored(key), state);
             changed
         } else {
             false
@@ -1353,8 +1360,10 @@ impl Game<'_> {
                 if let Some((_, mut new)) = self.decode_block_entity_at(key, &tag) {
                     let was_auto = self.command_block_auto(key);
                     if self.data_block_name(*p) == "minecraft:hopper" {
-                        self.hoppers
-                            .insert(key, super::super::machines::HopperState::load(&tag));
+                        self.hoppers.insert(
+                            self.world.block_entities.stored(key),
+                            super::super::machines::HopperState::load(&tag),
+                        );
                     }
                     self.take_loot_table(key, &tag, &mut new);
                     self.load_block_name(key, &new, &tag);

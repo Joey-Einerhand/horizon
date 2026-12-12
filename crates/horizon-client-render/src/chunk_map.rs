@@ -613,8 +613,9 @@ impl ChunkMap {
         if !self.alias.is_some() {
             return self.near.get(&key) == Some(&9);
         }
-        (key.1 - 1..=key.1 + 1).all(|z| {
-            (key.0 - 1..=key.0 + 1).all(|x| self.columns.contains_key(&self.canonical((x, z))))
+        (key.1.saturating_sub(1)..=key.1.saturating_add(1)).all(|z| {
+            (key.0.saturating_sub(1)..=key.0.saturating_add(1))
+                .all(|x| self.columns.contains_key(&self.canonical((x, z))))
         })
     }
     #[inline]

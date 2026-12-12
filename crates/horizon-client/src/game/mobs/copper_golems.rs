@@ -42,7 +42,11 @@ impl Game<'_> {
     /// (`ContainerOpenersCounter.incrementOpeners` / `decrementOpeners`), and
     /// the clients see the block event (`openerCountChanged`).
     pub(super) fn golem_chest_open(&mut self, chest: [i32; 3], open: bool, mob: u32) {
-        let key = (chest[0], chest[1], chest[2]);
+        // Kept at the chest's stored position: every alias of a chest is the one chest.
+        let key = self
+            .world
+            .block_entities
+            .stored((chest[0], chest[1], chest[2]));
         let entry = self.world.chest_openers.entry(key).or_insert((0, 0.0));
         let before = entry.0;
         if open {
@@ -114,10 +118,20 @@ impl Game<'_> {
                 .filter(|m| {
                     m.species() == Species::CopperGolem
                         && !m.removed
-                        && m.extra
-                            .opened_chest
-                            .is_some_and(|o| o == p || Some(o) == other)
-                        && m.bounds().intersects(area)
+                        && m.extra.opened_chest.is_some_and(|o| {
+                            // A golem at an alias of the chest counts near its own copy.
+                            let stored = self.world.block_entities.stored((o[0], o[1], o[2]));
+                            let shift = [o[0] - stored.0, o[1] - stored.1, o[2] - stored.2];
+                            let (o, near) = (
+                                [stored.0, stored.1, stored.2],
+                                area.move_by(horizon_core::geometry::Vec3::new(
+                                    f64::from(shift[0]),
+                                    f64::from(shift[1]),
+                                    f64::from(shift[2]),
+                                )),
+                            );
+                            (o == p || Some(o) == other) && m.bounds().intersects(near)
+                        })
                 })
                 .count() as i32;
             let before = self.world.chest_openers.get(&key).map_or(0, |o| o.0);
@@ -230,7 +244,13 @@ impl Game<'_> {
         self.golem_drop_equipment(m);
         m.extra.opened_chest = None;
         if m.extra.leash.is_some() {
-            self.break_leash(m.id, true, false);
+            // `turnToStatue`: `dropLeash` only under `entity_drops`,
+            // else `removeLeash`.
+            let drop = self
+                .ui
+                .rules
+                .bool_at(horizon_client::gamerules::vanilla::ENTITY_DROPS);
+            self.break_leash(m.id, drop, false);
             m.extra.leash = None;
         }
         m.removed = true;
@@ -489,6 +509,10 @@ impl Game<'_> {
 #[cfg(test)]
 #[path = "copper_golems/lifetime_tests.rs"]
 mod lifetime_tests;
+
+#[cfg(test)]
+#[path = "copper_golems/statue_leash_tests.rs"]
+mod statue_leash_tests;
 
 #[cfg(test)]
 #[path = "tests/golem_gift_tests.rs"]

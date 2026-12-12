@@ -33,6 +33,10 @@ impl LevelAlias {
     /// No alias.
     pub const NONE: Self = Self(None);
     pub fn new(alias: Option<Arc<dyn ChunkAlias>>) -> Self {
+        #[cfg(debug_assertions)]
+        if let Some(alias) = &alias {
+            probe_idempotent(alias.as_ref());
+        }
         Self(alias)
     }
     /// Whether the level has an alias.
@@ -82,6 +86,7 @@ impl LevelAlias {
 }
 
 /// The simplest alias: X repeats every `.0` chunks, stored at `0..period`. A ring's inside, say.
+/// The period must be positive.
 #[derive(Debug)]
 pub struct RepeatX(pub i32);
 
@@ -105,9 +110,45 @@ impl ChunkAlias for RepeatX {
     }
 }
 
+/// A debug build's check of [`ChunkAlias::stored`]'s contract at a spread of chunks: a stored
+/// chunk names itself (`stored(stored(c)) == stored(c)`). An alias that breaks it would move writes
+/// to a chunk that maps on again, so it fails here, at level open, not as lost blocks later.
+#[cfg(debug_assertions)]
+fn probe_idempotent(alias: &dyn ChunkAlias) {
+    const AT: [i32; 9] = [i32::MIN, -1_000_003, -4097, -65, -1, 0, 63, 4099, i32::MAX];
+    for x in AT {
+        for z in AT {
+            let [sx, sz] = alias.stored(x, z);
+            assert_eq!(
+                alias.stored(sx, sz),
+                [sx, sz],
+                "a chunk alias must map a stored chunk to itself: ({x}, {z}) is stored at \
+                 ({sx}, {sz}), which it maps on again"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An alias that maps a stored chunk on again breaks the contract, and a debug build refuses
+    /// it at level open.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "must map a stored chunk to itself")]
+    fn an_alias_that_maps_a_stored_chunk_on_is_refused() {
+        #[derive(Debug)]
+        struct Shift;
+        impl ChunkAlias for Shift {
+            fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
+                [cx.wrapping_add(1), cz]
+            }
+            fn aliases_near(&self, _: i32, _: i32, _: i32, _: &mut dyn FnMut([i32; 2])) {}
+        }
+        LevelAlias::new(Some(std::sync::Arc::new(Shift)));
+    }
 
     /// A block at the ends of the i32 range maps without overflowing, flooring as below zero.
     #[test]
