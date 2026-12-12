@@ -3520,6 +3520,15 @@ impl Streaming {
             self.settle(chunk);
         }
     }
+    /// The level's chunk alias, given when the level opens: what [`Streaming::load_forced`] keeps
+    /// its chunks by. Each plan update takes the world's alias again.
+    pub fn set_alias(&mut self, alias: LevelAlias) {
+        self.alias = alias;
+    }
+    /// The level's chunk alias.
+    pub fn alias(&self) -> &LevelAlias {
+        &self.alias
+    }
     /// The level's saved forced state: `/forceload`'s chunks, and the mods'
     /// tickets (of controllers that are registered), which wait in
     /// `take_loaded_tickets`.
