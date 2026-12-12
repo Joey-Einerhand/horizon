@@ -922,7 +922,9 @@ impl GameLevel<'_> {
             self.positions.gateways.remove(&[pos.x, pos.y, pos.z]);
         }
         if self.remove_saved_entity(pos, old, side_effects) {
-            self.positions.hoppers.remove(&key);
+            self.positions
+                .hoppers
+                .remove(&self.world.block_entities.stored(key));
             return 0;
         }
         // Sculk blocks and creaking hearts notice their removal on their own tick.
@@ -950,7 +952,9 @@ impl GameLevel<'_> {
                 .put(lease, BlockEntity::Mod(entity));
         }
         let entity = self.world.block_entities.remove(&key);
-        self.positions.hoppers.remove(&key);
+        self.positions
+            .hoppers
+            .remove(&self.world.block_entities.stored(key));
         self.world.set_block_name(key, None);
         let id = self.world.take_block_entity_source_stack_id(key);
         if id.is_tracked() {

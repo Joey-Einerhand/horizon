@@ -820,12 +820,15 @@ impl Game<'_> {
         world.fast_lava = self.dimension_type_of(dim).fast_lava;
         world.infiniburn = Some(self.resolve_level_infiniburn(self.dimension_type_of(dim)));
         let tickets = ChunkTickets::with_saved_portal(save.load_portal_tickets());
+        // The level's alias reaches its ticks at once, before a level-load handler schedules any.
+        let mut block_ticks = self.levels.new_ticks(seed as i32);
+        block_ticks.set_alias(world.chunks.alias().clone());
         Ok(Parked {
             world,
             streaming,
             locator,
             save,
-            block_ticks: self.levels.new_ticks(seed as i32),
+            block_ticks,
             tick_chunks: Default::default(),
             tickets,
             random_tick_sections: Default::default(),

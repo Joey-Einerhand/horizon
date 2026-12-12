@@ -22,12 +22,24 @@ pub struct LevelAlias(Option<Arc<dyn ChunkAlias>>);
 
 impl LevelAlias {
     pub fn new(alias: Option<Arc<dyn ChunkAlias>>) -> Self {
+        #[cfg(debug_assertions)]
+        if let Some(alias) = &alias {
+            probe_idempotent(alias.as_ref());
+        }
         Self(alias)
     }
     /// Whether the level has an alias.
     #[inline(always)]
     pub fn is_some(&self) -> bool {
         self.0.is_some()
+    }
+    /// Whether two are the same alias (the same value, not merely one that maps alike).
+    pub fn same(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
     }
     /// The stored chunk chunk (`cx`, `cz`) names.
     #[inline(always)]
@@ -55,6 +67,25 @@ impl LevelAlias {
     }
 }
 
+/// A debug build's check of [`ChunkAlias::stored`]'s contract at a spread of chunks: a stored
+/// chunk names itself (`stored(stored(c)) == stored(c)`). An alias that breaks it would move writes
+/// to a chunk that maps on again, so it fails here, at level open, not as lost blocks later.
+#[cfg(debug_assertions)]
+fn probe_idempotent(alias: &dyn ChunkAlias) {
+    const AT: [i32; 9] = [i32::MIN, -1_000_003, -4097, -65, -1, 0, 63, 4099, i32::MAX];
+    for x in AT {
+        for z in AT {
+            let [sx, sz] = alias.stored(x, z);
+            assert_eq!(
+                alias.stored(sx, sz),
+                [sx, sz],
+                "a chunk alias must map a stored chunk to itself: ({x}, {z}) is stored at \
+                 ({sx}, {sz}), which it maps on again"
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,6 +97,22 @@ mod tests {
         fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
             [cx.rem_euclid(self.0), cz]
         }
+    }
+
+    /// An alias that maps a stored chunk on again breaks the contract, and a debug build refuses
+    /// it at level open.
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "must map a stored chunk to itself")]
+    fn an_alias_that_maps_a_stored_chunk_on_is_refused() {
+        #[derive(Debug)]
+        struct Shift;
+        impl ChunkAlias for Shift {
+            fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
+                [cx.wrapping_add(1), cz]
+            }
+        }
+        LevelAlias::new(Some(std::sync::Arc::new(Shift)));
     }
 
     /// A block at the ends of the i32 range maps without overflowing, flooring as below zero.

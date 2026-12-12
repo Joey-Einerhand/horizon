@@ -215,7 +215,7 @@ impl Kept {
             entity: world.block_entities.get(&pos).cloned(),
             generation: world.block_entities.generation(&pos),
             attachments: world.block_entities.attachments(pos).cloned(),
-            hopper: hoppers.get(&pos).copied(),
+            hopper: hoppers.get(&world.block_entities.stored(pos)).copied(),
             name: world.block_name(pos).cloned(),
             extras: world.block_entity_extras(pos),
             stack_id: world.block_stack_id(pos),
@@ -1300,8 +1300,10 @@ impl Game<'_> {
                 self.world.clear_block_stack_id(pos);
             }
             match kept.hopper {
-                Some(hopper) => self.hoppers.insert(pos, hopper),
-                None => self.hoppers.remove(&pos),
+                Some(hopper) => self
+                    .hoppers
+                    .insert(self.world.block_entities.stored(pos), hopper),
+                None => self.hoppers.remove(&self.world.block_entities.stored(pos)),
             };
             let at = [pos.0, pos.1, pos.2];
             match kept.gateway {
@@ -2052,14 +2054,16 @@ mod tests {
                 Ok::<_, ()>(())
             })
             .unwrap();
-            game.hoppers.remove(&(0, 64, 4));
+            game.hoppers
+                .remove(&game.world.block_entities.stored((0, 64, 4)));
             game.hopper_try_move_items((0, 64, 4));
             assert_eq!(slots(game, (1, 64, 4)), 270);
             let _ = game.transaction(|host, tx| {
                 assert!(target.set_max_stack_size(host, tx, 64));
                 Err::<(), ()>(())
             });
-            game.hoppers.remove(&(0, 64, 4));
+            game.hoppers
+                .remove(&game.world.block_entities.stored((0, 64, 4)));
             game.hopper_try_move_items((0, 64, 4));
             assert_eq!(slots(game, (1, 64, 4)), 270);
             assert_eq!(slots(game, (0, 64, 4)), 1);
@@ -2596,7 +2600,8 @@ mod tests {
             {
                 items.fill(None);
             }
-            game.hoppers.remove(&(0, 64, 4));
+            game.hoppers
+                .remove(&game.world.block_entities.stored((0, 64, 4)));
             game.hopper_try_move_items((0, 64, 4));
             assert_eq!(slots(&game, (0, 64, 4)), 2 - moved, "{id}");
             assert_eq!(slots(&game, (2, 64, 4)), moved, "{id}");
