@@ -14,6 +14,8 @@ mod crafter;
 pub(in crate::game) mod native_energy;
 pub(in crate::game) mod native_fluids;
 pub(in crate::game) mod native_items;
+#[cfg(test)]
+mod prepare_block_craft_tests;
 mod screen;
 #[cfg(test)]
 mod tank_reopen_tests;
@@ -2555,8 +2557,10 @@ mod brewing_fuel_transfer_tests {
                 .unwrap();
             game.world.set(x, y, z, hopper).unwrap();
             game.world.set(x, y + 1, z, stone).unwrap();
-            game.hoppers
-                .insert((x, y, z), super::HopperState::default());
+            game.hoppers.insert(
+                game.world.block_entities.stored((x, y, z)),
+                super::HopperState::default(),
+            );
             game.world
                 .block_entities
                 .insert((x, y, z), BlockEntity::Chest(vec![None; 5]));
@@ -2589,7 +2593,10 @@ mod brewing_fuel_transfer_tests {
             .default_state("minecraft:hopper")
             .unwrap();
         game.world.set(pos.0, pos.1, pos.2, hopper).unwrap();
-        game.hoppers.insert(pos, HopperState::default());
+        game.hoppers.insert(
+            game.world.block_entities.stored(pos),
+            HopperState::default(),
+        );
         game.world
             .block_entities
             .insert(pos, BlockEntity::Chest(vec![None; HOPPER_SLOTS]));
@@ -2601,6 +2608,26 @@ mod brewing_fuel_transfer_tests {
         item.ticks = ticks;
         game.dropped.push(item);
         pos
+    }
+
+    /// On an aliased level a hopper keeps one cooldown, reached at any alias: caught at its stored
+    /// position, read and ticked at the alias 4 chunks east, and still one entry.
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_keeps_one_cooldown_at_every_alias() {
+        with_game(|game| {
+            game.world
+                .set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
+                    std::sync::Arc::new(horizon_core::chunk_alias::RepeatX(4)),
+                )));
+            let pos = hopper_under_a_resting_item(game, 1);
+            game.hoppers_catch_items(&FxHashMap::from_iter([(2, None)]));
+            let alias = (pos.0 + 64, pos.1, pos.2);
+            assert_eq!(game.hopper_cooldown(alias), 8);
+            game.tick_hopper(alias);
+            assert_eq!(game.hopper_cooldown(pos), 7);
+            assert_eq!(game.hoppers.len(), 1);
+        });
     }
 
     /// An item resting in the bowl that ran its tick without moving is caught
@@ -2845,7 +2872,10 @@ mod brewing_fuel_transfer_tests {
             for ((x, y, z), state) in [(west, west_state), (east, enabled)] {
                 game.world.set(x, y, z, state).unwrap();
                 game.world.set(x, y + 1, z, stone).unwrap();
-                game.hoppers.insert((x, y, z), HopperState::default());
+                game.hoppers.insert(
+                    game.world.block_entities.stored((x, y, z)),
+                    HopperState::default(),
+                );
                 game.world
                     .block_entities
                     .insert((x, y, z), BlockEntity::Chest(vec![None; HOPPER_SLOTS]));

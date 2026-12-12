@@ -243,6 +243,10 @@ impl Ticks {
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> (Option<ChunkTicks>, Option<ChunkTicks>) {
         (self.blocks.remove_chunk(pos), self.fluids.remove_chunk(pos))
     }
+    /// The level's chunk alias these ticks keep their positions by.
+    pub fn alias(&self) -> &horizon_core::chunk_alias::LevelAlias {
+        &self.alias
+    }
     /// Give these ticks their level's chunk alias (`World::set_alias`). Block events queued
     /// before it (a mod's level-load handler) are moved to their stored positions, and those that
     /// now name one event are merged, as `ServerLevel.blockEvent` merges equal ones.
