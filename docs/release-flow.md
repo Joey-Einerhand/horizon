@@ -619,7 +619,9 @@ These workflows currently have separate concurrency groups (`nightly-build` and 
 publication-time checks alone would not make concurrent deletion safe.
 
 Nightly publication rotates `nightly` to `nightly-YYYY-MM-DD`, replacing a previous dated release for the same
-day. It prunes dated releases whose date is strictly older than UTC today minus seven days; it never expires
+day. It prunes dated releases whose date is strictly older than UTC today minus seven days, except the newest of
+each Minecraft version, and keeps that one of each earlier version for good as `nightly-minecraft-<version>-<date>`
+([Old builds of earlier Minecraft versions](#old-builds-of-earlier-minecraft-versions)); it never expires
 the current `nightly`. `nightly.py source_line` writes the full source commit into release notes, and
 `keep-source` preserves it under `nightly-source/<date>-<short>`. Those permanent source tags preserve source
 availability, not a promise to retain compiled SDKs forever.
@@ -819,6 +821,30 @@ commit's `git archive`, signed with the builds in `SHA256SUMS`; and `nightly.py 
 `nightly/build-*` branch (7 days each), because native mods pin a Nightly's commit and the launcher downloads that
 commit's source to build them ([modding/src/how-to/native-mods.md](modding/src/how-to/native-mods.md)).
 
+### Old builds of earlier Minecraft versions
+
+When a version port moves the pin (`research-lock.json` `minecraft.version`), the previous Minecraft version's last
+Nightly stays installable for good (#23669), so players can stay on it for a server, a world or their mods:
+
+- **Each Nightly names its Minecraft version.** `pick` reads `research-lock.json` at the built commit and writes
+  `Minecraft version: <version>` into the notes, after the source line. `prune` adds that line to any Nightly whose
+  notes lack it, read from `research-lock.json` at its tag's commit, never assumed: a Nightly it can't read stays
+  untouched, with a warning.
+- **The newest Nightly of every earlier version is kept.** After publishing, `nightly.py prune` (`retention` in
+  `tools/ci/nightly.py`) renames the tag of the newest dated Nightly of each Minecraft version other than the new
+  `nightly`'s to `nightly-minecraft-<version>-<date>`, as `rotate` renames `nightly`: the release, its title, notes,
+  assets and signature stay as they are. No rule deletes a kept tag for its age.
+- **Dated Nightlies go after 7 days**, as before, unless one is the newest of its Minecraft version. A kept Nightly
+  goes only when a newer kept Nightly of the same version exists, so a later build of an old version (a backport,
+  #23670) replaces it. The rules read only the published releases, so a reverted pin bump or a run that stopped
+  halfway needs nothing by hand.
+- **Launchers** take every `nightly-…` tag as a Nightly (`horizon_release_sign::is_nightly`) and list it by its
+  title, so they show a kept build like any other Nightly. They read only the newest 100 releases, though, so a
+  kept build is found by its tag (`git/matching-refs/tags/nightly-minecraft-`).
+- `nightly.py prune --dry-run` prints what a run would rename, delete and fill in, and changes nothing.
+
+Builds of Minecraft 26.2 and older were pruned before this rule; their source tags remain.
+
 ### Trusted reviewers
 
 One list, `.github/trusted-reviewers.txt`, governs two things for the people on it (kacpherek, rdbtCVS and
@@ -993,7 +1019,9 @@ comment on any issue or pull request (`.github/workflows/nightly-command.yml`, `
   checks the signature, the smoke test and that no `release-blocker` is open (as a release; a dry run only warns, so
   `/nightly dry-run <pr>` still tries a blocker's fix), renames the
   previous `nightly` pre-release to `nightly-<its date>`, publishes the new one as the `nightly` pre-release (never
-  GitHub's latest), and deletes the `nightly-<date>` pre-releases and tags older than 7 days, nothing else.
+  GitHub's latest), and deletes the `nightly-<date>` pre-releases and tags older than 7 days, except the newest of
+  each Minecraft version, which it keeps for good as `nightly-minecraft-<version>-<date>` when that version isn't
+  the new Nightly's ([Old builds of earlier Minecraft versions](#old-builds-of-earlier-minecraft-versions)).
 - **The signing key never meets the pull requests' code.** Every workflow file and script runs from main's copy (a
   schedule and `issue_comment` run the default branch; `uses: ./…` takes the caller's commit), never a merge
   request's `.github/`, and a pull request that changes `.github/` or `tools/ci/` is refused. `build` compiles the

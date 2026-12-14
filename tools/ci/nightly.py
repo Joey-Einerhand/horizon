@@ -3,7 +3,10 @@
 
     nightly.py pick [--force]      which commit tonight's nightly builds: GitHub outputs and nightly-notes.md
     nightly.py rotate              renames the current `nightly` pre-release to nightly-<its date>, frees the tag
-    nightly.py prune [--days 7]    deletes the nightly-<date> pre-releases and tags older than that, nothing else
+    nightly.py prune [--days 7] [--dry-run]   deletes the nightly-<date> pre-releases and tags older than that, but
+                                   the newest of each Minecraft version; keeps the newest of each earlier version as
+                                   nightly-minecraft-<version>-<date>; adds the Minecraft version to notes without
+                                   one (retention)
     nightly.py prune-builds [--days 7]   deletes the nightly/build-<date>-<n> branches older than that, but the
                                    newest and any a published nightly points to (Ludovic, 2026-10-27)
     nightly.py keep-source <sha> <date>  tags the nightly's commit nightly-source/<date>-<short>, for good
@@ -20,7 +23,9 @@ A nightly builds main plus the pull requests the trusted reviewers picked (the s
 in their order and pushed as nightly/build-<date>-<n>; with no set, main alone. Main is its newest commit where
 this repository's checks passed (`checks` and `parity-main`), as for a release
 (release_train.green_main_head), or NIGHTLY_BASE when the caller gives that commit. It is published as the
-`nightly` pre-release; the previous one stays a week as nightly-<date>.
+`nightly` pre-release; the previous one stays a week as nightly-<date>. Its notes name its Minecraft version
+(research-lock.json); the newest Nightly of each earlier Minecraft version stays for good as
+nightly-minecraft-<version>-<date>, so the launcher can still install it.
 On horizon-rust/horizon the Nightly is exactly main's commit (PR picks are refused), and the SDK built for that commit
 (`sdk-<sha>`, published first by nightly-build.yml) is its pair: its sdk.json goes into the Nightly's signed sums.
 Its notes list what reached main since the previous nightly, then the picked pull requests. Runs from main's
@@ -100,8 +105,38 @@ def source_line(today: str, sha: str) -> str:
             "its tree. Native mods built for this Nightly pin that commit.")
 
 
+MINECRAFT_LINE = "Minecraft version: "
+MINECRAFT = re.compile(r"^Minecraft version: ([0-9A-Za-z][0-9A-Za-z._+-]*)\s*$", re.M)
+KEPT_PREFIX = "nightly-minecraft-"
+KEPT = re.compile(r"^nightly-minecraft-([0-9A-Za-z][0-9A-Za-z._+-]*)-(\d{4}-\d{2}-\d{2})$")
+
+
+def minecraft_of(lock: str) -> str:
+    """The Minecraft version a research-lock.json pins (`minecraft.version`), checked to fit a tag name."""
+    version = str(json.loads(lock)["minecraft"]["version"])
+    if not MINECRAFT.fullmatch(MINECRAFT_LINE + version):
+        raise ValueError(f"research-lock.json pins an unexpected Minecraft version {version!r}")
+    return version
+
+
+def minecraft_line(version: str) -> str:
+    """The notes line that names a Nightly's Minecraft version (MINECRAFT reads it back; the launcher groups by it)."""
+    return MINECRAFT_LINE + version
+
+
+def minecraft_in(body: str) -> str | None:
+    m = MINECRAFT.search(body or "")
+    return m.group(1) if m else None
+
+
+def kept_tag(version: str, date: str) -> str:
+    """The tag a Nightly is kept under for good once a newer Minecraft version is the current one: dated, so each
+    later build of that version (a backport) gets its own tag and none is ever renamed twice."""
+    return f"{KEPT_PREFIX}{version}-{date}"
+
+
 def notes(today: str, chosen: Ref, main: Ref, picked: list[dict], left_out: list[str], merged: list[dict],
-          issues: list[str]) -> str:
+          issues: list[str], minecraft: str = "") -> str:
     """A nightly's notes: what reached main since the previous nightly (New, Fixed, as a release's notes), then the
     reviewers' picks, the known issues and the thanks."""
     shown = [pr for pr in merged if pr["paths"] and "skip-release" not in pr["labels"]]
@@ -110,7 +145,10 @@ def notes(today: str, chosen: Ref, main: Ref, picked: list[dict], left_out: list
     built = f"main ({main.sha[:7]})" + (f" with {len(picked)} pull requests merged in" if picked else "")
     # The banner first: people who land on the Nightly ran its game zip for the launcher (a player, 2026-10-30).
     parts = [train.PLAYERS, f"Nightly {today} · {chosen.sha[:7]}: {built}, built from `{chosen.name}` ({chosen.sha}).",
-             source_line(today, chosen.sha), PLAYERS]
+             source_line(today, chosen.sha)]
+    if minecraft:
+        parts.append(minecraft_line(minecraft))
+    parts.append(PLAYERS)
     if not shown and not picked:
         parts.append("Nothing new for players on main since the previous Nightly.")
     if new:
@@ -224,7 +262,8 @@ def build_set(main: Ref, prs: list[dict], left_out: list[str], today: str, force
             ns.update_state(lambda st, builds: (st, builds + json.dumps(record) + "\n", f"build {name}"), token)
     chosen = Ref(name, sha, dt.datetime.now(dt.timezone.utc))
     with open("nightly-notes.md", "w") as f:
-        f.write(notes(today, chosen, main, kept, left_out, merged_since(previous, main.sha), train.known_issues()))
+        f.write(notes(today, chosen, main, kept, left_out, merged_since(previous, main.sha), train.known_issues(),
+                      minecraft_of(git("show", f"{sha}:research-lock.json"))))
     output(build=str(build).lower(), sha=sha, short=sha[:7], source=name, date=today, version=f"nightly-{today}",
            nightly=f"{today} {sha[:7]}", source_tag=source_tag(today, sha))
     print(f"{'build' if build else 'skip (unchanged since the last nightly)'}: {name} {sha}, main {main.sha[:7]}"
@@ -540,11 +579,134 @@ def stale(tags: list[dict], today: dt.date, days: int) -> list[str]:
             and dt.date.fromisoformat(m.group(1)) < cutoff]
 
 
-def prune(days: int) -> None:
-    tags = json.loads(gh("release", "list", "--limit", "200", "--json", "tagName,isPrerelease"))
-    for tag in stale(tags, dt.datetime.now(dt.timezone.utc).date(), days):
-        gh("release", "delete", tag, "--cleanup-tag", "--yes")
-        print(f"deleted {tag}")
+@dataclass
+class Published:
+    """A Nightly pre-release as `prune` sees it: `nightly`, a dated `nightly-<date>` or a kept
+    `nightly-minecraft-<version>-<date>`, with the Minecraft version its notes name (None: not known)."""
+    tag: str
+    date: str  # YYYY-MM-DD: the tag's, or for `nightly` its title's
+    minecraft: str | None
+
+
+@dataclass
+class Plan:
+    keep: list[tuple[str, str]]  # (dated tag, kept tag): renamed, kept for good
+    delete: list[str]
+    unknown: list[str]  # dated Nightlies whose Minecraft version isn't known: never deleted
+
+
+def retention(releases: list[Published], today: dt.date, days: int) -> Plan:
+    """What `prune` does (docs/release-flow.md, "Old builds of earlier Minecraft versions"):
+
+    - a dated Nightly older than `days` is deleted, unless it is the newest Nightly of its Minecraft version;
+    - the newest dated Nightly of a Minecraft version other than the current `nightly`'s is kept: its tag becomes
+      nightly-minecraft-<version>-<date>, which no rule matches as dated;
+    - a kept Nightly is deleted once a newer kept Nightly of the same Minecraft version exists.
+
+    Nothing else is touched. Everything is read from the releases, so the rules hold whatever happened before (a
+    pin bump reverted and made again, a run that failed halfway). A dated Nightly whose version isn't known is
+    never deleted or renamed: it might be the last of its version."""
+    stale_tags = set(stale([{"tagName": r.tag, "isPrerelease": True} for r in releases if DATED.match(r.tag)],
+                           today, days))
+    current = next((r.minecraft for r in releases if r.tag == "nightly"), None)
+    newest: dict[str, str] = {}  # Minecraft version -> the newest date any of its Nightlies has
+    for r in releases:
+        if r.minecraft and r.date > newest.get(r.minecraft, ""):
+            newest[r.minecraft] = r.date
+    plan = Plan([], [], [])
+    kept_now = {r.tag for r in releases if KEPT.match(r.tag)}
+    for r in sorted((r for r in releases if DATED.match(r.tag)), key=lambda r: r.date):
+        if r.minecraft is None:
+            plan.unknown.append(r.tag)
+        elif r.date == newest[r.minecraft]:
+            target = kept_tag(r.minecraft, r.date)
+            if current is not None and r.minecraft != current and target not in kept_now:
+                plan.keep.append((r.tag, target))
+                kept_now.add(target)
+        elif r.tag in stale_tags:
+            plan.delete.append(r.tag)
+    newest_kept: dict[str, str] = {}
+    for tag in kept_now:
+        version, date = KEPT.match(tag).groups()
+        newest_kept[version] = max(newest_kept.get(version, ""), date)
+    plan.delete += sorted(tag for tag in kept_now
+                          if KEPT.match(tag).group(2) < newest_kept[KEPT.match(tag).group(1)])
+    return plan
+
+
+def published_nightlies(repo: str) -> list[dict]:
+    """Every Nightly pre-release: tag, title, notes."""
+    lines = gh("api", "--paginate", f"repos/{repo}/releases?per_page=100", "--jq",
+               '.[] | select(.prerelease and (.draft | not) and (.tag_name | startswith("nightly"))) '
+               '| [.tag_name, .name, .body] | @json')
+    return [dict(zip(("tag", "title", "body"), json.loads(line))) for line in lines.splitlines() if line.strip()]
+
+
+def release_date(tag: str, title: str) -> str | None:
+    if m := DATED.match(tag):
+        return m.group(1)
+    if m := KEPT.match(tag):
+        return m.group(2)
+    if tag == "nightly" and (m := TITLE_DATE.search(title or "")):
+        return m.group(1)
+    return None
+
+
+def backfill(repo: str, release: dict, dry_run: bool) -> str | None:
+    """The Minecraft version of a Nightly whose notes don't name one, read from research-lock.json at its tag's
+    commit and added to its notes, so that every Nightly names its version (never a guess: backports may add
+    builds of any version). None when it can't be read."""
+    lock = gh("api", f"repos/{repo}/contents/research-lock.json?ref={release['tag']}", "-H",
+              "Accept: application/vnd.github.raw", check=False)
+    try:
+        version = minecraft_of(lock)
+    except (ValueError, KeyError, TypeError):
+        print(f"::warning::{release['tag']}: no Minecraft version in research-lock.json at its commit")
+        return None
+    if not dry_run:
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+            f.write((release["body"] or "").rstrip() + "\n\n" + minecraft_line(version) + "\n")
+        gh("release", "edit", release["tag"], "--notes-file", f.name)
+        os.unlink(f.name)
+    print(f"{release['tag']}: notes name Minecraft {version}" + (" (dry run: not written)" if dry_run else ""))
+    return version
+
+
+def keep(repo: str, dated: str, kept: str) -> None:
+    """Renames a dated Nightly's tag to its kept one: the new tag on the same commit first, then the release onto it,
+    then the old tag goes (as `rotate` frees `nightly`). The release, its title and its signature don't change."""
+    sha = gh("api", f"repos/{repo}/commits/{dated}", "--jq", ".sha")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        sys.exit(f"{dated}: no commit for its tag")
+    there = gh("api", f"repos/{repo}/commits/{kept}", "--jq", ".sha", check=False)
+    if there and there != sha:
+        sys.exit(f"`{kept}` names {there[:7]}, not {dated}'s {sha[:7]}")
+    if not there:  # else an earlier run made it and stopped before moving the release
+        gh("api", f"repos/{repo}/git/refs", "-f", f"ref=refs/tags/{kept}", "-f", f"sha={sha}")
+    gh("release", "edit", dated, "--tag", kept)
+    gh("api", "-X", "DELETE", f"repos/{repo}/git/refs/tags/{dated}", check=False)
+
+
+def prune(days: int, dry_run: bool = False) -> None:
+    repo = os.environ["GITHUB_REPOSITORY"]
+    releases = []
+    for r in published_nightlies(repo):
+        date = release_date(r["tag"], r["title"])
+        if date is None:
+            continue
+        version = minecraft_in(r["body"]) or backfill(repo, r, dry_run)
+        releases.append(Published(r["tag"], date, version))
+    plan = retention(releases, dt.datetime.now(dt.timezone.utc).date(), days)
+    for tag in plan.unknown:
+        print(f"::warning::{tag}: its Minecraft version isn't known, so it stays until it is")
+    for dated, kept in plan.keep:
+        if not dry_run:
+            keep(repo, dated, kept)
+        print(f"kept {dated} as {kept}" + (" (dry run)" if dry_run else ""))
+    for tag in plan.delete:
+        if not dry_run:
+            gh("release", "delete", tag, "--cleanup-tag", "--yes")
+        print(f"deleted {tag}" + (" (dry run)" if dry_run else ""))
 
 
 BUILD = re.compile(r"^nightly/build-(\d{4}-\d{2}-\d{2})-(\d+)$")
@@ -619,7 +781,9 @@ def main() -> None:
     previous.add_argument("sha")
     previous.add_argument("surface", type=Path)
     previous.add_argument("calls", type=Path)
-    sub.add_parser("prune").add_argument("--days", type=int, default=7)
+    prune_args = sub.add_parser("prune")
+    prune_args.add_argument("--days", type=int, default=7)
+    prune_args.add_argument("--dry-run", action="store_true", help="print what it would do, change nothing")
     sub.add_parser("prune-builds").add_argument("--days", type=int, default=7)
     keep = sub.add_parser("keep-source")
     keep.add_argument("sha")
@@ -649,7 +813,7 @@ def main() -> None:
     elif args.cmd == "keep-source":
         keep_source(args.sha, args.date)
     else:
-        prune(args.days)
+        prune(args.days, args.dry_run)
 
 
 if __name__ == "__main__":

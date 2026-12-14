@@ -13,6 +13,7 @@ from unittest import mock
 from tools.ci import nightly
 
 ROOT = Path(__file__).resolve().parents[1]
+LOCK = '{"minecraft": {"version": "26.3"}}'
 
 
 class DryStateTests(unittest.TestCase):
@@ -25,7 +26,7 @@ class DryStateTests(unittest.TestCase):
                     mock.patch.object(nightly.ns, "builds_today", return_value=[]) as quota, \
                     mock.patch.object(nightly.ns, "push", return_value=True) as push, \
                     mock.patch.object(nightly.ns, "update_state") as update, \
-                    mock.patch.object(nightly, "git", return_value=""), \
+                    mock.patch.object(nightly, "git", side_effect=lambda *a: LOCK if a == ("show", f"{'a' * 40}:research-lock.json") else ""), \
                     mock.patch.object(nightly, "merged_since", return_value=[]), \
                     mock.patch.object(nightly.train, "known_issues", return_value=[]), \
                     mock.patch.object(nightly, "output") as output:
@@ -34,6 +35,8 @@ class DryStateTests(unittest.TestCase):
                 expected = "nightly/dry-run-123-2" if dry else "nightly/build-2026-11-10-1"
                 self.assertEqual(push.call_args.args[:2], ("a" * 40, expected))
                 self.assertEqual(output.call_args.kwargs["source"], expected)
+                # The notes name the Minecraft version the commit pins (the launcher groups builds by it).
+                self.assertIn("\n\nMinecraft version: 26.3\n\n", Path("nightly-notes.md").read_text())
                 # A dry run names its branch for the workflow's cleanup first, so a later failure still deletes it.
                 self.assertEqual([c.kwargs for c in output.call_args_list if "pushed" in c.kwargs],
                                  [{"pushed": expected}] if dry else [])

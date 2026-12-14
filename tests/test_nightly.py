@@ -105,6 +105,163 @@ class NightlyTests(unittest.TestCase):
         self.assertIsNone(nightly.DATED.match(tag))
 
 
+def published(tag, minecraft, date=None):
+    m = nightly.DATED.match(tag) or nightly.KEPT.match(tag)
+    return nightly.Published(tag, date or m.groups()[-1], minecraft)
+
+
+LOCK = json.dumps({"minecraft": {"version": "26.3", "manifest_sha1": "x"}})
+
+
+class RetentionTests(unittest.TestCase):
+    """Old builds of earlier Minecraft versions (docs/release-flow.md): the newest of each is kept for good."""
+
+    TODAY = dt.date(2026, 12, 30)
+
+    def plan(self, *releases, days=7):
+        return nightly.retention(list(releases), self.TODAY, days)
+
+    def test_one_minecraft_version_prunes_as_before(self):
+        plan = self.plan(published("nightly", "26.3", "2026-12-29"),
+                         published("nightly-2026-12-28", "26.3"),
+                         published("nightly-2026-12-20", "26.3"),
+                         published("nightly-2026-12-01", "26.3"))
+        self.assertEqual(plan, nightly.Plan([], ["nightly-2026-12-01", "nightly-2026-12-20"], []))
+
+    def test_the_last_nightly_of_the_previous_version_is_kept_at_once(self):
+        plan = self.plan(published("nightly", "26.4", "2026-12-29"),
+                         published("nightly-2026-12-28", "26.4"),
+                         published("nightly-2026-12-27", "26.3"),
+                         published("nightly-2026-12-26", "26.3"))
+        self.assertEqual(plan.keep, [("nightly-2026-12-27", "nightly-minecraft-26.3-2026-12-27")])
+        self.assertEqual(plan.delete, [])  # 12-26 is no older than the window: it goes when it is
+
+    def test_a_kept_nightly_survives_however_old_it_was(self):
+        # The previous Nightly was weeks old when the first 26.4 one came (2026-12-14 had a 3-week gap):
+        # rotate dates it by its own day, so a plain age rule would delete it in the same run.
+        plan = self.plan(published("nightly", "26.4", "2026-12-29"),
+                         published("nightly-2026-11-22", "26.3"),
+                         published("nightly-2026-11-20", "26.3"))
+        self.assertEqual(plan.keep, [("nightly-2026-11-22", "nightly-minecraft-26.3-2026-11-22")])
+        self.assertEqual(plan.delete, ["nightly-2026-11-20"])
+
+    def test_kept_nightlies_are_never_aged_out_and_a_newer_one_of_their_version_replaces_them(self):
+        old = published("nightly-minecraft-26.2-2026-09-01", "26.2")
+        plan = self.plan(published("nightly", "26.4", "2026-12-29"), old,
+                         published("nightly-minecraft-26.3-2026-11-22", "26.3"))
+        self.assertEqual(plan, nightly.Plan([], [], []))
+        # A later 26.3 build (a backport, #23670) published while 26.4 is current: kept, and the earlier one goes.
+        plan = self.plan(published("nightly", "26.4", "2026-12-29"), old,
+                         published("nightly-minecraft-26.3-2026-11-22", "26.3"),
+                         published("nightly-2026-12-29", "26.3"))
+        self.assertEqual(plan.keep, [("nightly-2026-12-29", "nightly-minecraft-26.3-2026-12-29")])
+        self.assertEqual(plan.delete, ["nightly-minecraft-26.3-2026-11-22"])
+
+    def test_a_reverted_pin_bump_keeps_its_builds_and_prunes_the_rest(self):
+        # 26.4 merged and was reverted: 26.3 is current again, the last 26.4 Nightly is kept.
+        plan = self.plan(published("nightly", "26.3", "2026-12-29"),
+                         published("nightly-2026-12-28", "26.4"),
+                         published("nightly-2026-12-10", "26.4"),
+                         published("nightly-2026-12-05", "26.3"),
+                         published("nightly-minecraft-26.3-2026-11-22", "26.3"))
+        self.assertEqual(plan.keep, [("nightly-2026-12-28", "nightly-minecraft-26.4-2026-12-28")])
+        self.assertEqual(plan.delete, ["nightly-2026-12-05", "nightly-2026-12-10"])
+
+    def test_a_nightly_of_unknown_version_is_never_deleted_or_kept(self):
+        plan = self.plan(published("nightly", "26.4", "2026-12-29"),
+                         published("nightly-2026-11-01", None),
+                         published("nightly-2026-11-02", "26.3"))
+        self.assertEqual(plan, nightly.Plan([("nightly-2026-11-02", "nightly-minecraft-26.3-2026-11-02")], [],
+                                            ["nightly-2026-11-01"]))
+
+    def test_without_the_current_version_nothing_is_kept_and_nothing_last_of_its_version_goes(self):
+        plan = self.plan(published("nightly", None, "2026-12-29"),
+                         published("nightly-2026-12-01", "26.3"),
+                         published("nightly-2026-11-01", "26.3"))
+        self.assertEqual(plan, nightly.Plan([], ["nightly-2026-11-01"], []))
+
+    def test_kept_tags_are_never_dated_and_name_their_version(self):
+        tag = nightly.kept_tag("26.3", "2026-11-22")
+        self.assertIsNone(nightly.DATED.match(tag))
+        self.assertEqual(nightly.KEPT.match(tag).groups(), ("26.3", "2026-11-22"))
+        self.assertEqual(nightly.KEPT.match(nightly.kept_tag("26.3.1-rc2", "2027-01-02")).groups(),
+                         ("26.3.1-rc2", "2027-01-02"))
+        self.assertEqual(nightly.stale([{"tagName": tag, "isPrerelease": True}], dt.date(2027, 6, 1), 7), [])
+        self.assertTrue(tag.startswith("nightly-"))  # what launchers take as a Nightly (horizon_release_sign)
+
+    def test_the_minecraft_version_comes_from_research_lock_and_round_trips_through_the_notes(self):
+        self.assertEqual(nightly.minecraft_of(LOCK), "26.3")
+        with self.assertRaises(ValueError):
+            nightly.minecraft_of(json.dumps({"minecraft": {"version": "26.3/../x"}}))
+        self.assertIsNone(nightly.minecraft_in(notes()))
+        text = nightly.notes("2026-10-28", nightly.Ref("main", "b" * 40, T), nightly.Ref("main", "m" * 40, T),
+                             [], [], [], [], "26.4")
+        self.assertIn("\n\nMinecraft version: 26.4\n\n", text)
+        self.assertEqual(nightly.minecraft_in(text), "26.4")
+        self.assertEqual(nightly.minecraft_in("x\nMinecraft version: 26.3\n"), "26.3")
+
+    def test_the_repository_pins_a_version_the_tags_can_carry(self):
+        lock = (Path(__file__).resolve().parents[1] / "research-lock.json").read_text()
+        version = nightly.minecraft_of(lock)
+        self.assertEqual(nightly.KEPT.match(nightly.kept_tag(version, "2026-12-30")).group(1), version)
+
+    def test_prune_backfills_keeps_and_deletes_through_gh(self):
+        bodies = {"nightly": "Nightly notes\n\nMinecraft version: 26.4\n",
+                  "nightly-2026-11-22": "Old notes without the line",
+                  "nightly-2026-11-20": "Older\n\nMinecraft version: 26.3"}
+        listed = "\n".join(json.dumps([tag, "Nightly 2026-12-29 · abcdef0" if tag == "nightly" else f"Nightly {tag[8:]}",
+                                       body]) for tag, body in bodies.items())
+        calls = []
+
+        def fake_gh(*args, check=True):
+            calls.append(args)
+            if args[:2] == ("api", "--paginate"):
+                return listed
+            if "contents/research-lock.json?ref=nightly-2026-11-22" in args[1]:
+                return LOCK
+            if args[1].endswith("/commits/nightly-2026-11-22"):
+                return "c" * 40
+            if args[1].endswith("/commits/nightly-minecraft-26.3-2026-11-22"):
+                return ""
+            return ""
+
+        fixed = dt.datetime(2026, 12, 30, 12, tzinfo=dt.timezone.utc)
+
+        class Now(dt.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed
+
+        with mock.patch.object(nightly, "gh", fake_gh), mock.patch.object(nightly.dt, "datetime", Now), \
+                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            nightly.prune(7)
+        edits = [c for c in calls if c[:2] == ("release", "edit")]
+        self.assertEqual(edits[0][:3], ("release", "edit", "nightly-2026-11-22"))  # the backfill
+        self.assertEqual(edits[1], ("release", "edit", "nightly-2026-11-22", "--tag", "nightly-minecraft-26.3-2026-11-22"))
+        self.assertIn(("api", "repos/horizon-rust/horizon/git/refs", "-f",
+                       "ref=refs/tags/nightly-minecraft-26.3-2026-11-22", "-f", f"sha={'c' * 40}"), calls)
+        self.assertIn(("release", "delete", "nightly-2026-11-20", "--cleanup-tag", "--yes"), calls)
+        self.assertNotIn(("release", "delete", "nightly-2026-11-22", "--cleanup-tag", "--yes"), calls)
+        self.assertIn("kept nightly-2026-11-22 as nightly-minecraft-26.3-2026-11-22", out.getvalue())
+
+    def test_a_dry_run_prune_changes_nothing(self):
+        listed = "\n".join([json.dumps(["nightly", "Nightly 2026-12-29 · abcdef0", "Minecraft version: 26.4"]),
+                            json.dumps(["nightly-2026-11-22", "Nightly 2026-11-22 · 1234567", "no line"])])
+        calls = []
+
+        def fake_gh(*args, check=True):
+            calls.append(args)
+            return listed if args[:2] == ("api", "--paginate") else LOCK
+
+        with mock.patch.object(nightly, "gh", fake_gh), \
+                mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            nightly.prune(7, dry_run=True)
+        self.assertFalse([c for c in calls if c[0] == "release" or "-X" in c or "-f" in c])
+        self.assertIn("kept nightly-2026-11-22 as nightly-minecraft-26.3-2026-11-22 (dry run)", out.getvalue())
+
+
 class RotateTests(unittest.TestCase):
     def test_fallback_tag_uses_utc_not_the_local_date(self):
         # A runner west of UTC, after 17:00 UTC: the two calendars disagree by a day.
