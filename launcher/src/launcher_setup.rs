@@ -93,6 +93,7 @@ impl Launcher {
             behind: Page::Play,
             switches: 0,
             content_scroll: Scrollbar::default(),
+            sheet_scroll: Scrollbar::default(),
             nav_strip: nav_strip::NavStrip::default(),
             settings_pane: gpui::ScrollHandle::new(),
             settings_query: line_edit::LineEdit::new(String::new(), 80, 40),

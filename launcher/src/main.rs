@@ -268,6 +268,8 @@ struct Launcher {
     /// How many times the page changed, for the page transition.
     switches: usize,
     content_scroll: Scrollbar,
+    /// The instance sheet's body.
+    sheet_scroll: Scrollbar,
     /// The top bar's page tabs, including their horizontal overflow controls.
     nav_strip: nav_strip::NavStrip,
     /// The glass Settings page's own scroll: its sections beside their list.
