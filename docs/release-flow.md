@@ -837,10 +837,11 @@ which builds players can pick.
   `tools/ci/nightly.py`) renames the tag of the newest dated Nightly of each Minecraft version other than the new
   `nightly`'s to `nightly-minecraft-<version>-<date>`, as `rotate` renames `nightly`: the release, its title, notes,
   assets and signature stay as they are. No rule deletes a kept tag for its age.
-- **Dated Nightlies go after 7 days**, as before, unless one is the newest of its Minecraft version. A kept Nightly
-  goes only when a newer kept Nightly of the same version exists, so a later build of an old version (a backport,
-  #23670) replaces it. The rules read only the published releases, so a reverted pin bump or a run that stopped
-  halfway needs nothing by hand.
+- **Dated Nightlies go after 7 days**, as before, unless one is the newest of an earlier Minecraft version (a
+  dated Nightly of the current version expires by age even on a same-day tie). A kept Nightly goes only when a
+  newer kept Nightly of the same version exists, so a later build of an old version (a backport, #23670)
+  replaces it, including a newer build published the same day, which takes over the kept tag. The rules read
+  only the published releases, so a reverted pin bump or a run that stopped halfway needs nothing by hand.
 - **Nothing that reads GitHub's releases breaks**: every `nightly-…` tag still reads as a Nightly
   (`horizon_release_sign::is_nightly`), and a kept release keeps the title its version comes from.
 - `nightly.py prune --dry-run` prints what a run would rename, delete and fill in, and changes nothing.

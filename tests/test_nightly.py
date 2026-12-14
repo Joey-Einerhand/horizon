@@ -105,9 +105,9 @@ class NightlyTests(unittest.TestCase):
         self.assertIsNone(nightly.DATED.match(tag))
 
 
-def published(tag, minecraft, date=None):
+def published(tag, minecraft, date=None, built=""):
     m = nightly.DATED.match(tag) or nightly.KEPT.match(tag)
-    return nightly.Published(tag, date or m.groups()[-1], minecraft)
+    return nightly.Published(tag, date or m.groups()[-1], minecraft, built)
 
 
 LOCK = json.dumps({"minecraft": {"version": "30.1", "manifest_sha1": "x"}})
@@ -174,6 +174,30 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(plan, nightly.Plan([("nightly-2026-11-02", "nightly-minecraft-30.1-2026-11-02")], [],
                                             ["nightly-2026-11-01"]))
 
+    def test_a_stale_same_day_dated_build_of_the_current_version_expires(self):
+        # Two publications on 2026-12-20 left `nightly` and its dated twin; ten days on the dated one is stale
+        # even though its date ties the newest of its (the current) version.
+        plan = self.plan(published("nightly", "30.1", "2026-12-20"),
+                         published("nightly-2026-12-20", "30.1"))
+        self.assertEqual(plan, nightly.Plan([], ["nightly-2026-12-20"], []))
+        # And with the current version unknown the same dated build is left alone (conservative fallback).
+        plan = self.plan(published("nightly", None, "2026-12-20"),
+                         published("nightly-2026-12-20", "30.1"))
+        self.assertEqual(plan, nightly.Plan([], [], []))
+
+    def test_a_newer_same_day_build_replaces_the_older_kept_one_of_its_version(self):
+        # A1 (30.1, morning) was kept that evening; A2 (30.1, later the same day) supersedes it. The kept tag
+        # must end up naming A2, planned as a rename (keep() deletes the occupant), never a delete of the tag.
+        kept = published("nightly-minecraft-30.1-2026-12-20", "30.1", built="2026-12-20T01:00:00Z")
+        newer = published("nightly-2026-12-20", "30.1", built="2026-12-20T09:00:00Z")
+        current = published("nightly", "30.2", "2026-12-21", built="2026-12-21T01:00:00Z")
+        plan = self.plan(current, kept, newer)
+        self.assertEqual(plan.keep, [("nightly-2026-12-20", "nightly-minecraft-30.1-2026-12-20")])
+        self.assertEqual(plan.delete, [])
+        # The very build already kept (a rerun midway) plans nothing.
+        same = published("nightly-2026-12-20", "30.1", built="2026-12-20T01:00:00Z")
+        self.assertEqual(self.plan(current, kept, same), nightly.Plan([], [], []))
+
     def test_without_the_current_version_nothing_is_kept_and_nothing_last_of_its_version_goes(self):
         plan = self.plan(published("nightly", None, "2026-12-29"),
                          published("nightly-2026-12-01", "30.1"),
@@ -206,23 +230,35 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(nightly.KEPT.match(nightly.kept_tag(version, "2026-12-30")).group(1), version)
 
     def test_prune_backfills_keeps_and_deletes_through_gh(self):
+        # The fake keeps release/notes/tag state, so the assertions check the persisted outcome (the backfilled
+        # notes, the tag naming the kept build's commit), not just the requests prune happened to make.
         bodies = {"nightly": "Nightly notes\n\nMinecraft version: 30.2\n",
                   "nightly-2026-11-22": "Old notes without the line",
                   "nightly-2026-11-20": "Older\n\nMinecraft version: 30.1"}
         listed = "\n".join(json.dumps([tag, "Nightly 2026-12-29 · abcdef0" if tag == "nightly" else f"Nightly {tag[8:]}",
-                                       body]) for tag, body in bodies.items())
-        calls = []
+                                       body, "2026-12-29T00:00:00Z"]) for tag, body in bodies.items())
+        notes_state = dict(bodies)  # tag -> release notes as GitHub would hold them
+        refs_state = {"nightly": "a" * 40, "nightly-2026-11-22": "c" * 40, "nightly-2026-11-20": "d" * 40}
 
         def fake_gh(*args, check=True):
-            calls.append(args)
             if args[:2] == ("api", "--paginate"):
                 return listed
-            if "contents/research-lock.json?ref=nightly-2026-11-22" in args[1]:
+            if args[0] == "api" and "contents/research-lock.json?ref=nightly-2026-11-22" in args[1]:
                 return LOCK
-            if args[1].endswith("/commits/nightly-2026-11-22"):
-                return "c" * 40
-            if args[1].endswith("/commits/nightly-minecraft-30.1-2026-11-22"):
-                return ""
+            if args[0] == "api" and "/commits/" in args[1]:
+                return refs_state.get(args[1].rsplit("/", 1)[-1], "")
+            if args[:2] == ("release", "edit") and "--notes-file" in args:
+                notes_state[args[2]] = Path(args[args.index("--notes-file") + 1]).read_text()
+            elif args[:2] == ("release", "edit") and "--tag" in args:
+                notes_state[args[args.index("--tag") + 1]] = notes_state.pop(args[2])
+            elif args[:2] == ("release", "delete"):
+                notes_state.pop(args[2], None)
+                refs_state.pop(args[2], None)
+            elif args[:2] == ("api", "-X") and args[2] == "DELETE":
+                refs_state.pop(args[3].rsplit("/", 1)[-1], None)
+            elif args[0] == "api" and args[1].endswith("/git/refs"):
+                fields = dict(a.split("=", 1) for a in args if "=" in a)
+                refs_state[fields["ref"].removeprefix("refs/tags/")] = fields["sha"]
             return ""
 
         fixed = dt.datetime(2026, 12, 30, 12, tzinfo=dt.timezone.utc)
@@ -236,18 +272,65 @@ class RetentionTests(unittest.TestCase):
                 mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "horizon-rust/horizon"}), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             nightly.prune(7)
-        edits = [c for c in calls if c[:2] == ("release", "edit")]
-        self.assertEqual(edits[0][:3], ("release", "edit", "nightly-2026-11-22"))  # the backfill
-        self.assertEqual(edits[1], ("release", "edit", "nightly-2026-11-22", "--tag", "nightly-minecraft-30.1-2026-11-22"))
-        self.assertIn(("api", "repos/horizon-rust/horizon/git/refs", "-f",
-                       "ref=refs/tags/nightly-minecraft-30.1-2026-11-22", "-f", f"sha={'c' * 40}"), calls)
-        self.assertIn(("release", "delete", "nightly-2026-11-20", "--cleanup-tag", "--yes"), calls)
-        self.assertNotIn(("release", "delete", "nightly-2026-11-22", "--cleanup-tag", "--yes"), calls)
+        # Persisted outcome: the old notes gained exactly the version line, under the kept tag, on its commit;
+        # the superseded dated release and its tag are gone, the current nightly is untouched.
+        self.assertEqual(notes_state, {
+            "nightly": "Nightly notes\n\nMinecraft version: 30.2\n",
+            "nightly-minecraft-30.1-2026-11-22": "Old notes without the line\n\nMinecraft version: 30.1\n"})
+        self.assertEqual(refs_state, {"nightly": "a" * 40, "nightly-minecraft-30.1-2026-11-22": "c" * 40})
         self.assertIn("kept nightly-2026-11-22 as nightly-minecraft-30.1-2026-11-22", out.getvalue())
 
+    def test_keep_replaces_an_older_occupant_of_the_kept_tag(self):
+        # A newer same-day build takes the kept tag: the older occupant's release goes, the tag is recreated on
+        # the new commit, the dated release moves onto it and the dated ref is deleted.
+        notes_state = {"nightly-2026-12-20": "newer build", "nightly-minecraft-30.1-2026-12-20": "older build"}
+        refs_state = {"nightly-2026-12-20": "e" * 40, "nightly-minecraft-30.1-2026-12-20": "f" * 40}
+
+        def fake_gh(*args, check=True):
+            if args[0] == "api" and "/commits/" in args[1]:
+                return refs_state.get(args[1].rsplit("/", 1)[-1], "")
+            if args[:2] == ("release", "delete"):
+                notes_state.pop(args[2], None)
+                refs_state.pop(args[2], None)
+            elif args[:2] == ("release", "edit"):
+                notes_state[args[args.index("--tag") + 1]] = notes_state.pop(args[2])
+            elif args[:2] == ("api", "-X"):
+                refs_state.pop(args[3].rsplit("/", 1)[-1], None)
+            elif args[0] == "api" and args[1].endswith("/git/refs"):
+                fields = dict(a.split("=", 1) for a in args if "=" in a)
+                refs_state[fields["ref"].removeprefix("refs/tags/")] = fields["sha"]
+            return ""
+
+        with mock.patch.object(nightly, "gh", fake_gh):
+            nightly.keep("horizon-rust/horizon", "nightly-2026-12-20", "nightly-minecraft-30.1-2026-12-20")
+        self.assertEqual(notes_state, {"nightly-minecraft-30.1-2026-12-20": "newer build"})
+        self.assertEqual(refs_state, {"nightly-minecraft-30.1-2026-12-20": "e" * 40})
+
+    def test_keep_stops_when_deleting_the_dated_tag_fails(self):
+        # A leftover dated ref would be reused by a later same-day rotate for another commit, so the failed
+        # DELETE must surface (the fake honours `check` the way gh() does: unchecked failures are silent).
+        refs_state = {"nightly-2026-12-20": "e" * 40}
+
+        def fake_gh(*args, check=True):
+            if args[0] == "api" and "/commits/" in args[1]:
+                return refs_state.get(args[1].rsplit("/", 1)[-1], "")
+            if args[:2] == ("api", "-X") and not check:
+                return ""
+            if args[:2] == ("api", "-X"):
+                raise SystemExit("gh api -X DELETE ...: HTTP 500")
+            if args[0] == "api" and args[1].endswith("/git/refs"):
+                fields = dict(a.split("=", 1) for a in args if "=" in a)
+                refs_state[fields["ref"].removeprefix("refs/tags/")] = fields["sha"]
+            return ""
+
+        with mock.patch.object(nightly, "gh", fake_gh), self.assertRaises(SystemExit):
+            nightly.keep("horizon-rust/horizon", "nightly-2026-12-20", "nightly-minecraft-30.1-2026-12-20")
+
     def test_a_dry_run_prune_changes_nothing(self):
-        listed = "\n".join([json.dumps(["nightly", "Nightly 2026-12-29 · abcdef0", "Minecraft version: 30.2"]),
-                            json.dumps(["nightly-2026-11-22", "Nightly 2026-11-22 · 1234567", "no line"])])
+        listed = "\n".join([json.dumps(["nightly", "Nightly 2026-12-29 · abcdef0", "Minecraft version: 30.2",
+                                       "2026-12-29T00:00:00Z"]),
+                            json.dumps(["nightly-2026-11-22", "Nightly 2026-11-22 · 1234567", "no line",
+                                        "2026-11-22T00:00:00Z"])])
         calls = []
 
         def fake_gh(*args, check=True):

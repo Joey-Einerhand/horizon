@@ -586,6 +586,7 @@ class Published:
     tag: str
     date: str  # YYYY-MM-DD: the tag's, or for `nightly` its title's
     minecraft: str | None
+    built: str = ""  # the release's published_at: orders two builds of one version published the same day
 
 
 @dataclass
@@ -598,48 +599,61 @@ class Plan:
 def retention(releases: list[Published], today: dt.date, days: int) -> Plan:
     """What `prune` does (docs/release-flow.md, "Old builds of earlier Minecraft versions"):
 
-    - a dated Nightly older than `days` is deleted, unless it is the newest Nightly of its Minecraft version;
+    - a dated Nightly older than `days` is deleted, unless it is the newest Nightly of an earlier Minecraft
+      version (a dated Nightly of the current version expires by age even when a same-day `nightly` of that
+      version is just as new);
     - the newest dated Nightly of a Minecraft version other than the current `nightly`'s is kept: its tag becomes
-      nightly-minecraft-<version>-<date>, which no rule matches as dated;
+      nightly-minecraft-<version>-<date>, which no rule matches as dated. A newer build published the same day
+      replaces an older kept one of its version and date outright (`keep` deletes the occupant; the kept tag
+      names a build, not just a date);
     - a kept Nightly is deleted once a newer kept Nightly of the same Minecraft version exists.
 
     Nothing else is touched. Everything is read from the releases, so the rules hold whatever happened before (a
     pin bump reverted and made again, a run that failed halfway). A dated Nightly whose version isn't known is
-    never deleted or renamed: it might be the last of its version."""
+    never deleted or renamed: it might be the last of its version. Without the current version nothing is kept
+    and the newest Nightly of any version is never aged out (the conservative fallback)."""
+    stamp = lambda r: (r.date, r.built)  # noqa: E731 -- two same-day builds differ only by published_at
     stale_tags = set(stale([{"tagName": r.tag, "isPrerelease": True} for r in releases if DATED.match(r.tag)],
                            today, days))
     current = next((r.minecraft for r in releases if r.tag == "nightly"), None)
-    newest: dict[str, str] = {}  # Minecraft version -> the newest date any of its Nightlies has
+    newest: dict[str, tuple[str, str]] = {}  # Minecraft version -> its newest build's (date, published_at)
     for r in releases:
-        if r.minecraft and r.date > newest.get(r.minecraft, ""):
-            newest[r.minecraft] = r.date
+        if r.minecraft and stamp(r) > newest.get(r.minecraft, ("", "")):
+            newest[r.minecraft] = stamp(r)
     plan = Plan([], [], [])
-    kept_now = {r.tag for r in releases if KEPT.match(r.tag)}
-    for r in sorted((r for r in releases if DATED.match(r.tag)), key=lambda r: r.date):
+    kept_by_tag = {r.tag: r for r in releases if KEPT.match(r.tag)}  # kept tag -> the build it currently holds
+    for r in sorted((r for r in releases if DATED.match(r.tag)), key=stamp):
         if r.minecraft is None:
             plan.unknown.append(r.tag)
-        elif r.date == newest[r.minecraft]:
-            target = kept_tag(r.minecraft, r.date)
-            if current is not None and r.minecraft != current and target not in kept_now:
-                plan.keep.append((r.tag, target))
-                kept_now.add(target)
+        elif stamp(r) == newest[r.minecraft]:
+            if current is None:
+                pass  # no current version known: nothing is promoted, and the newest of a version stays
+            elif r.minecraft != current:
+                target = kept_tag(r.minecraft, r.date)
+                occupant = kept_by_tag.get(target)
+                if occupant is None or stamp(r) > stamp(occupant):
+                    plan.keep.append((r.tag, target))
+                    kept_by_tag[target] = r
+            elif r.tag in stale_tags:
+                plan.delete.append(r.tag)
         elif r.tag in stale_tags:
             plan.delete.append(r.tag)
-    newest_kept: dict[str, str] = {}
-    for tag in kept_now:
-        version, date = KEPT.match(tag).groups()
-        newest_kept[version] = max(newest_kept.get(version, ""), date)
-    plan.delete += sorted(tag for tag in kept_now
-                          if KEPT.match(tag).group(2) < newest_kept[KEPT.match(tag).group(1)])
+    newest_kept: dict[str, tuple[str, str]] = {}
+    for tag, r in kept_by_tag.items():
+        version = KEPT.match(tag).group(1)
+        newest_kept[version] = max(newest_kept.get(version, ("", "")), stamp(r))
+    plan.delete += sorted(tag for tag, r in kept_by_tag.items()
+                          if stamp(r) < newest_kept[KEPT.match(tag).group(1)])
     return plan
 
 
 def published_nightlies(repo: str) -> list[dict]:
-    """Every Nightly pre-release: tag, title, notes."""
+    """Every Nightly pre-release: tag, title, notes, published_at (orders same-day builds)."""
     lines = gh("api", "--paginate", f"repos/{repo}/releases?per_page=100", "--jq",
                '.[] | select(.prerelease and (.draft | not) and (.tag_name | startswith("nightly"))) '
-               '| [.tag_name, .name, .body] | @json')
-    return [dict(zip(("tag", "title", "body"), json.loads(line))) for line in lines.splitlines() if line.strip()]
+               '| [.tag_name, .name, .body, .published_at] | @json')
+    return [dict(zip(("tag", "title", "body", "built"), json.loads(line)))
+            for line in lines.splitlines() if line.strip()]
 
 
 def release_date(tag: str, title: str) -> str | None:
@@ -674,17 +688,23 @@ def backfill(repo: str, release: dict, dry_run: bool) -> str | None:
 
 def keep(repo: str, dated: str, kept: str) -> None:
     """Renames a dated Nightly's tag to its kept one: the new tag on the same commit first, then the release onto it,
-    then the old tag goes (as `rotate` frees `nightly`). The release, its title and its signature don't change."""
+    then the old tag goes (as `rotate` frees `nightly`). The release, its title and its signature don't change.
+
+    A kept tag already holding a different commit is replaced, not refused: `retention` only plans that for a
+    newer same-day build, whose occupant is deleted first (the dated candidate still exists if a later step
+    stops the run, so the next prune re-plans the same rename). The old dated tag's deletion is checked: a
+    leftover dated ref would be reused by a later same-day `rotate` for a different commit than its release."""
     sha = gh("api", f"repos/{repo}/commits/{dated}", "--jq", ".sha")
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         sys.exit(f"{dated}: no commit for its tag")
     there = gh("api", f"repos/{repo}/commits/{kept}", "--jq", ".sha", check=False)
     if there and there != sha:
-        sys.exit(f"`{kept}` names {there[:7]}, not {dated}'s {sha[:7]}")
+        gh("release", "delete", kept, "--cleanup-tag", "--yes")
+        there = ""
     if not there:  # else an earlier run made it and stopped before moving the release
         gh("api", f"repos/{repo}/git/refs", "-f", f"ref=refs/tags/{kept}", "-f", f"sha={sha}")
     gh("release", "edit", dated, "--tag", kept)
-    gh("api", "-X", "DELETE", f"repos/{repo}/git/refs/tags/{dated}", check=False)
+    gh("api", "-X", "DELETE", f"repos/{repo}/git/refs/tags/{dated}")
 
 
 def prune(days: int, dry_run: bool = False) -> None:
@@ -695,7 +715,7 @@ def prune(days: int, dry_run: bool = False) -> None:
         if date is None:
             continue
         version = minecraft_in(r["body"]) or backfill(repo, r, dry_run)
-        releases.append(Published(r["tag"], date, version))
+        releases.append(Published(r["tag"], date, version, r.get("built") or ""))
     plan = retention(releases, dt.datetime.now(dt.timezone.utc).date(), days)
     for tag in plan.unknown:
         print(f"::warning::{tag}: its Minecraft version isn't known, so it stays until it is")
