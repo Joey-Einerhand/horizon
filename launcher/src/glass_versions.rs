@@ -477,7 +477,7 @@ impl Launcher {
         note: Option<String>,
         right: AnyElement,
     ) -> Div {
-        let installed = self.installed.iter().any(|v| *v == newest.tag);
+        let installed = self.installed.contains(&newest.tag);
         let in_use = self.selected().map(String::as_str) == Some(newest.tag.as_str());
         div()
             .flex()

@@ -38,6 +38,7 @@ mod glass_home_packs;
 mod glass_home_tabs;
 mod glass_instance;
 mod glass_instance_java;
+mod glass_instance_versions;
 mod glass_mod_states;
 mod glass_palette;
 mod glass_settings;
