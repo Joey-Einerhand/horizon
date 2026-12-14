@@ -1018,9 +1018,31 @@ impl Launcher {
         let label = self
             .minecraft_label(&instance)
             .unwrap_or_else(|| self.sheet_version(&instance));
+        // Picking the Minecraft version matters now (#23669): an accent edge with a soft glow, and
+        // Play's sheen under the pointer, so it reads as the next thing to look at after Play.
+        let accent = ui::color(self.look.accent);
         Some(
             hero_button("home-version", "package-01", label.into())
                 .h(px(TALL))
+                .overflow_hidden()
+                .border_color(accent.opacity(0.8))
+                .shadow(ui::glows(vec![
+                    gpui::BoxShadow {
+                        color: white(0.14),
+                        offset: gpui::point(px(0.), px(1.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(0.),
+                        inset: true,
+                    },
+                    gpui::BoxShadow {
+                        color: accent.opacity(0.35),
+                        offset: gpui::point(px(0.), px(4.)),
+                        blur_radius: px(18.),
+                        spread_radius: px(-6.),
+                        inset: false,
+                    },
+                ]))
+                .child(ui::sheen(&SharedString::from("home-version")))
                 .tooltip(ui::tip(tr("Change the version in instance settings")))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::Installation);
