@@ -99,6 +99,7 @@ impl Launcher {
             settings_query_focus: cx.focus_handle(),
             settings_query_focused: false,
             whats_new_open: None,
+            versions_folded: Default::default(),
             settings_marked: 0,
             version_menu: false,
             sheet_size: None,

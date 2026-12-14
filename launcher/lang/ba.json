@@ -1370,8 +1370,7 @@
   "This theme's night draws solid panels, without glass or blur.": "Ошо теманың төнө быялаһыҙ һәм томанлауһыҙ ҡаты панелдәр һүрәтләй.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
-  "Last build: {build}": "Last build: {build}",
-  "Earlier Minecraft versions": "Earlier Minecraft versions",
-  "Worlds played in a newer version may not open correctly in an older one. The game offers a backup before it opens one.": "Worlds played in a newer version may not open correctly in an older one. The game offers a backup before it opens one.",
-  "Other builds": "Other builds"
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Worlds from a newer version may not open correctly here.": "Worlds from a newer version may not open correctly here."
 }

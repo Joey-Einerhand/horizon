@@ -277,6 +277,8 @@ struct Launcher {
     settings_query_focused: bool,
     /// The tags whose "What's new" the glass Versions page shows open; None is the newest's.
     whats_new_open: Option<std::collections::HashSet<String>>,
+    /// The Minecraft versions whose panel the Versions page shows folded (#23669).
+    versions_folded: std::collections::HashSet<String>,
     /// The section the glass Settings list marked when last drawn (`glass_settings`).
     settings_marked: usize,
     /// The Game version dropdown of the instance dialog and sheet is open.
