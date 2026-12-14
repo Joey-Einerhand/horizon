@@ -47,12 +47,14 @@ fn broadcast_to_player(v: &Viewer, p: &Probe) -> bool {
 ///
 /// With a chunk alias the entity is measured at its alias nearest the client, and the client
 /// holds its chunk by the stored chunk.
+#[inline]
 pub(super) fn sees(
     v: &Viewer,
     p: &Probe,
     chunks: &[(i32, i32)],
     held: &mut [u8],
     alias: &horizon_core::chunk_alias::LevelAlias,
+    touched: Option<&mut Vec<usize>>,
 ) -> bool {
     // `ChunkMap.addEntity` never registers a range-0 type, so no client
     // pairs with it at any distance (a marker never reaches `sees`'s
@@ -76,18 +78,22 @@ pub(super) fn sees(
         ),
     };
     near && broadcast_to_player(v, p) && !v.tracker.hidden.contains(&p.uuid) && {
-        let held = &mut held[p.chunk as usize];
-        if *held == 0 {
+        let idx = p.chunk as usize;
+        let slot = &mut held[idx];
+        if *slot == 0 {
             // By the chunk's key, its stored chunk or its alias nearest the client: which one
             // the client was sent depends on who moves positions (a mod's packet hook).
-            let (cx, cz) = chunks[p.chunk as usize];
+            let (cx, cz) = chunks[idx];
             let (ax, az) = alias.nearest_block(cx * 16, cz * 16, &[[v.position[0], v.position[2]]]);
             let has = [(cx, cz), alias.chunk(cx, cz), (ax >> 4, az >> 4)]
                 .iter()
                 .any(|key| v.chunks.contains(key));
-            *held = 1 + u8::from(has);
+            *slot = 1 + u8::from(has);
+            if let Some(touched) = touched {
+                touched.push(idx);
+            }
         }
-        *held == 2
+        *slot == 2
     }
 }
 

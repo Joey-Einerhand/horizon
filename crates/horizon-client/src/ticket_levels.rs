@@ -39,7 +39,7 @@
 //! were placed, as on any level, and each stored chunk then takes the lowest level of the
 //! positions that name it: a player beside an aliased edge ticks the chunks across it, and a
 //! chunk is asked for, and its changes reported, by its stored position.
-use crate::fast_hash::FxHashMap;
+use crate::fast_hash::{FxHashMap, FxHashSet};
 use horizon_core::chunk_alias::LevelAlias;
 use std::sync::Arc;
 
@@ -130,7 +130,21 @@ impl ViewedTicket {
 /// so a scan of the residents need not ask each one of them. On an aliased level the map and the
 /// box are by stored chunk, and the alias beside them takes each lookup there.
 #[derive(Clone, Default)]
-pub struct Levels(Option<Arc<Map>>, Option<(i32, i32, i32, i32)>, LevelAlias);
+pub struct Levels(
+    Option<Arc<Map>>,
+    Option<(i32, i32, i32, i32)>,
+    LevelAlias,
+    Option<Arc<Paused>>,
+);
+
+/// Chunks that do not tick whatever their level, by section (`1 << shift` chunks a side): a region of a level
+/// ticked by regions keeps its sections next to another region's still until the two merge, so a block update
+/// never reaches a chunk only the other holds (docs/hosting.md). They stay loaded at their level.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Paused {
+    pub shift: i32,
+    pub sections: FxHashSet<(i32, i32)>,
+}
 
 /// The levels by chunk: a grid over the tickets' bounding box while it is
 /// small (players near each other, the usual case), sparse 16×16 tiles otherwise.
@@ -564,7 +578,17 @@ impl Levels {
     fn get(&self, x: i32, z: i32) -> Option<(u8, u8)> {
         let map = self.0.as_ref()?;
         let (x, z) = self.2.chunk(x, z);
-        Some(map.get(x, z))
+        let (loading, simulation) = map.get(x, z);
+        if self.paused(x, z) {
+            return Some((loading, UNLOADED));
+        }
+        Some((loading, simulation))
+    }
+    /// Whether stored chunk `(x, z)` is kept still ([`Paused`]).
+    fn paused(&self, x: i32, z: i32) -> bool {
+        self.3
+            .as_ref()
+            .is_some_and(|p| p.sections.contains(&(x >> p.shift, z >> p.shift)))
     }
     /// `DistanceManager.inEntityTickingRange`, in an entity-ticking chunk:
     /// where entities tick.
@@ -593,9 +617,23 @@ impl Levels {
     /// and says so. False (`out` untouched) with no tickets, where it holds everywhere, or for a
     /// map this cannot enumerate: the caller scans its own chunks then.
     pub fn random_ticking_sorted(&self, out: &mut Vec<(i32, i32)>) -> bool {
-        self.0
+        let start = out.len();
+        let listed = self
+            .0
             .as_ref()
-            .is_some_and(|map| map.push_random_ticking(out, self.1))
+            .is_some_and(|map| map.push_random_ticking(out, self.1));
+        if listed && self.3.is_some() {
+            let mut k = start;
+            for i in start..out.len() {
+                let (x, z) = out[i];
+                if !self.paused(x, z) {
+                    out[k] = (x, z);
+                    k += 1;
+                }
+            }
+            out.truncate(k);
+        }
+        listed
     }
     /// The box that holds every chunk `random_ticking` can answer for, or
     /// `None` with no tickets at all, where it ticks everywhere. A box whose
@@ -638,7 +676,7 @@ pub struct PortalTicket {
 /// another chunk, a forced chunk or a portal ticket coming or going): only the
 /// chunks whose levels change are touched. A distance changing, the tickets
 /// starting or stopping (`None`), or a listener coming or going rebuilds them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ChunkTickets {
     sources: Option<Sources>,
     levels: Levels,
@@ -657,6 +695,8 @@ pub struct ChunkTickets {
     /// and `stored` the levels by stored chunk, which everything outside asks.
     alias: LevelAlias,
     stored: Levels,
+    /// Sections kept still ([`Paused`]).
+    paused: Option<Arc<Paused>>,
 }
 
 impl ChunkTickets {
@@ -747,9 +787,9 @@ impl ChunkTickets {
         let stored = match self.levels.0.as_deref() {
             Some(placed) => {
                 let (map, ticks) = Map::fold(placed, &self.alias);
-                Levels(Some(Arc::new(map)), Some(ticks), self.alias.clone())
+                Levels(Some(Arc::new(map)), Some(ticks), self.alias.clone(), None)
             }
-            None => Levels(None, None, self.alias.clone()),
+            None => Levels(None, None, self.alias.clone(), None),
         };
         if emit {
             self.changes
@@ -774,6 +814,7 @@ impl ChunkTickets {
                     Some(Arc::new(map)),
                     Some(new_bounds(s)),
                     LevelAlias::default(),
+                    None,
                 )
             }
             None => {
@@ -838,6 +879,17 @@ impl ChunkTickets {
         std::mem::take(&mut self.changes)
     }
     pub fn levels(&self) -> Levels {
+        let mut levels = if self.alias.is_some() {
+            self.stored.clone()
+        } else {
+            self.levels.clone()
+        };
+        levels.3.clone_from(&self.paused);
+        levels
+    }
+    /// The levels as the tickets alone give them, with no section kept still ([`Paused`]): where chunks would
+    /// tick, for the code that decides which sections a region needs.
+    pub fn levels_unpaused(&self) -> Levels {
         if self.alias.is_some() {
             self.stored.clone()
         } else {
@@ -925,6 +977,13 @@ impl ChunkTickets {
             .filter(|area| distance(area.center) <= area.radius as u32)
         {
             visit("viewed", area.level(0).0);
+        }
+    }
+    /// Keeps the chunks of these sections still ([`Paused`]); `None` or an empty set ticks them all again.
+    pub fn set_paused(&mut self, paused: Option<Paused>) {
+        let paused = paused.filter(|p| !p.sections.is_empty());
+        if self.paused.as_deref() != paused.as_ref() {
+            self.paused = paused.map(Arc::new);
         }
     }
     /// A level's tickets as `TicketStorage.activateAllDeactivatedTickets`
@@ -1432,11 +1491,13 @@ mod tests {
                         Some(Arc::new(compute(&s, false))),
                         random_bounds(&s),
                         LevelAlias::default(),
+                        None,
                     );
                     let b = Levels(
                         Some(Arc::new(compute(&s, true))),
                         random_bounds(&s),
                         LevelAlias::default(),
+                        None,
                     );
                     assert_eq!(a.random_tick_bounds(), b.random_tick_bounds());
                     for z in -36..=60 {
