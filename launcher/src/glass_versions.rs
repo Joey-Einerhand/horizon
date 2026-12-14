@@ -417,16 +417,31 @@ impl Launcher {
                             })),
                         &t,
                     );
+                    // The head on the panel; opened, the builds in a darker fold below it.
                     crate::glass::plate(radius::MODAL)
                         .flex()
                         .flex_col()
-                        .gap(px(16.))
-                        .p(px(24.))
-                        .child(toggle)
+                        .overflow_hidden()
+                        .child(div().p(px(24.)).child(toggle))
                         .when(open, |d| {
-                            d.children(builds.iter().enumerate().map(|(k, &i)| {
-                                self.glass_build_card(&releases[i], k == 0, k == 1, on_disk, cx)
-                            }))
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(10.))
+                                    .p(px(20.))
+                                    .bg(gpui::black().opacity(0.25))
+                                    .rounded_b(px(radius::MODAL))
+                                    .children(builds.iter().enumerate().map(|(k, &i)| {
+                                        self.glass_build_card(
+                                            &releases[i],
+                                            k == 0,
+                                            k == 1,
+                                            on_disk,
+                                            cx,
+                                        )
+                                    })),
+                            )
                         })
                 }
                 Row::Earlier { index, minecraft } => {
