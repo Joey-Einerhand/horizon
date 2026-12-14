@@ -91,3 +91,13 @@ class GuardedPickTests(unittest.TestCase):
                               [picked], left_out, "2026-11-10", True, True)
         self.assertEqual(left_out, ["#7 Touch CI: changes `tools/ci/nightly.py`, which only the council merges "
                                     "(CODEOWNERS)"])
+
+    def test_a_long_title_never_cuts_the_reason_in_the_notes(self):
+        # A 125-character title used to push the reason past ns.plain's 200 characters ("(CODE"): only the title is cut.
+        title = "T" * 250
+        why = f"#7 {nightly.ns.plain(title)}: changes `tools/ci/nightly.py`, which only the council merges (CODEOWNERS)"
+        text = nightly.notes("2026-11-10", nightly.Ref("main", "a" * 40, dt.datetime.now(dt.timezone.utc)),
+                             nightly.Ref("main", "a" * 40, dt.datetime.now(dt.timezone.utc)), [], [why], [], [])
+        self.assertIn("which only the council merges (CODEOWNERS)\n", text)
+        self.assertIn("#7 " + "T" * 200 + ": changes", text)
+        self.assertNotIn("T" * 201, text)
