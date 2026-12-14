@@ -131,6 +131,63 @@ pub(super) fn list_box(id: &'static str, max: f32) -> Stateful<Div> {
         .bg(white(0.04))
 }
 
+/// A picker in the Versions page's fold style: `label` and a turning chevron on a 44 px head, and
+/// opened, `list` in a darker fold under it, both in one rounded frame.
+fn fold(
+    id: &'static str,
+    label: String,
+    open: bool,
+    list: Stateful<Div>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    t: &Theme,
+) -> Div {
+    let head = keyboard(
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .h(px(44.))
+            .px(px(14.))
+            .cursor_pointer()
+            .child(
+                ui::text(14., FontWeight::MEDIUM, ink::FULL)
+                    .min_w_0()
+                    .truncate()
+                    .child(label),
+            )
+            .child(
+                ui::icon("arrow-down-01", 16., white(ink::NOTE)).with_transformation(
+                    gpui::Transformation::rotate(gpui::radians(if open {
+                        std::f32::consts::PI
+                    } else {
+                        0.
+                    })),
+                ),
+            )
+            .on_click(on_click),
+        t,
+    );
+    div()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(radius::ROW))
+        .border_1()
+        .border_color(white(ui::edge::REST))
+        .bg(white(if open { fill::ACTIVE } else { 0.06 }))
+        .child(head)
+        .when(open, |d| {
+            d.child(
+                div()
+                    .p(px(6.))
+                    .bg(gpui::black().opacity(0.25))
+                    .child(list.bg(gpui::transparent_black())),
+            )
+        })
+}
+
 /// A tile with a name's initial on `colour` (`ColorTile`), round at 26 %.
 pub(super) fn letter_tile(colour: Hsla, name: &str, size: f32) -> Div {
     let letter = (size * 0.46).round();
@@ -1031,9 +1088,11 @@ impl Launcher {
             .child(buttons.flex_none())
     }
 
-    /// Horizon's version: the channel (Stable or Nightly), then a dropdown of its builds, newest
-    /// first, under "Latest" (which follows each new one). Any other pick is kept, and installed
-    /// on Create when it isn't yet.
+    /// Horizon's version. When the release list names Minecraft versions (#23669), first which one:
+    /// the newest offers the channel (Stable or Nightly) and its builds under "Latest" (which follows
+    /// each new one); an earlier one offers only its own builds, and picking it pins its newest. Then
+    /// the engine version: a fold of the builds, newest first. Any pick is kept, and installed on
+    /// Create when it isn't yet.
     pub(super) fn horizon_versions(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let soft = self.look.accent_soft;
@@ -1041,19 +1100,59 @@ impl Launcher {
             return div();
         };
         let (channel, pin) = (d.channel, d.pin.clone());
-        let open = self.version_menu;
+        let (open, minecraft_open) = (self.version_menu, self.minecraft_menu);
         let stable = self.stable_builds();
         let all = self.horizon_choices();
-        let nightly = |tag: &String| horizon_launcher::nightly::date_of(tag).is_some();
-        let builds: Vec<String> = match channel {
-            Channel::Stable => stable.iter().map(|b| b.tag.clone()).collect(),
-            Channel::Nightly => all.iter().filter(|t| nightly(t)).cloned().collect(),
+        let releases: &[Release] = match &self.releases {
+            Load::Ready(r) => r,
+            _ => &[],
         };
-        // Developer and imported builds, and a kept one this channel doesn't list.
+        let groups = horizon_launcher::version_groups::groups(releases);
+        let minecraft_of = |tag: &str| {
+            releases
+                .iter()
+                .find(|r| r.tag == tag)
+                .and_then(|r| r.minecraft.as_deref())
+                .and_then(horizon_launcher::version_groups::name)
+                .map(str::to_owned)
+        };
+        // The earlier Minecraft version the pinned build plays, if it plays one.
+        let earlier = groups.as_ref().and_then(|g| {
+            let pinned = minecraft_of(pin.as_deref()?)?;
+            g.earlier.iter().find(|e| e.minecraft == pinned).cloned()
+        });
+        let nightly = |tag: &String| horizon_launcher::nightly::date_of(tag).is_some();
+        let current = groups.as_ref().map(|g| g.current.minecraft.clone());
+        // This version's builds: an earlier one's own, else the channel's of the current one.
+        let builds: Vec<String> = match &earlier {
+            Some(group) => group
+                .builds
+                .iter()
+                .map(|&i| releases[i].tag.clone())
+                .collect(),
+            None => match channel {
+                Channel::Stable => stable.iter().map(|b| b.tag.clone()).collect::<Vec<_>>(),
+                Channel::Nightly => all
+                    .iter()
+                    .filter(|t| nightly(t))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            }
+            .into_iter()
+            .filter(|tag| current.is_none() || minecraft_of(tag) == current)
+            .collect(),
+        };
+        // Developer and imported builds, builds of no known version, and a kept one not listed.
         let mut others: Vec<String> = all
             .into_iter()
-            .filter(|t| !nightly(t) && !builds.contains(t))
+            .filter(|t| {
+                !builds.contains(t)
+                    && (!nightly(t) || (current.is_some() && minecraft_of(t).is_none()))
+            })
             .collect();
+        if earlier.is_some() {
+            others.clear();
+        }
         if let Some(p) = pin
             .as_ref()
             .filter(|p| !builds.contains(p) && !others.contains(p))
@@ -1071,6 +1170,60 @@ impl Launcher {
             ),
             None => self.version_label(tag),
         };
+        let row = |id: String, on: bool, title: String, note: String, pick: Option<String>| {
+            list_choice(id, on, &t)
+                .py(px(10.))
+                .child(choice_text(title, note).flex_1())
+                .child(tick(on, soft))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if let Some(d) = &mut this.instances.dialog {
+                        d.pin = pick.clone();
+                    }
+                    this.version_menu = false;
+                    this.minecraft_menu = false;
+                    cx.notify();
+                }))
+        };
+        // The Minecraft version, when the list names them: the current one and each earlier one.
+        let minecraft = groups.as_ref().map(|g| {
+            let chosen = earlier
+                .as_ref()
+                .map_or(g.current.minecraft.clone(), |e| e.minecraft.clone());
+            let mut rows = vec![row(
+                format!("instance-minecraft-{}", g.current.minecraft),
+                earlier.is_none(),
+                trf("Minecraft {version}", &[("version", &g.current.minecraft)]),
+                tr("Latest").to_string(),
+                None,
+            )];
+            for group in &g.earlier {
+                let newest = &releases[group.builds[0]];
+                rows.push(row(
+                    format!("instance-minecraft-{}", group.minecraft),
+                    earlier
+                        .as_ref()
+                        .is_some_and(|e| e.minecraft == group.minecraft),
+                    trf("Minecraft {version}", &[("version", &group.minecraft)]),
+                    trf(
+                        "Last updated {date}",
+                        &[("date", &glass_versions::published(&newest.date, ""))],
+                    ),
+                    Some(newest.tag.clone()),
+                ));
+            }
+            fold(
+                "instance-minecraft-menu",
+                trf("Minecraft {version}", &[("version", &chosen)]),
+                minecraft_open,
+                list_box("instance-minecraft-list", 260.).children(rows),
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.minecraft_menu = !this.minecraft_menu;
+                    this.version_menu = false;
+                    cx.notify();
+                }),
+                &t,
+            )
+        });
         let this = cx.entity().downgrade();
         let segs = ui::segments(
             "instance-channel",
@@ -1093,53 +1246,9 @@ impl Launcher {
             Channel::Stable => tr("One build a week, fewer surprises"),
             Channel::Nightly => tr("Every day's build: newest, may break"),
         });
-        let current = pin
+        let shown = pin
             .as_deref()
             .map_or_else(|| tr("Latest").to_string(), name);
-        let button = keyboard(
-            div()
-                .id("horizon-version-menu")
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .h(px(44.))
-                .px(px(14.))
-                .rounded(px(radius::CONTROL))
-                .border_1()
-                .border_color(white(ui::edge::REST))
-                .bg(white(if open { fill::ACTIVE } else { 0.06 }))
-                .cursor_pointer()
-                .relative()
-                .when(!open, |d| {
-                    d.child(ui::back_edge(radius::CONTROL, 0.06, true))
-                })
-                .child(
-                    ui::text(14., FontWeight::MEDIUM, ink::FULL)
-                        .min_w_0()
-                        .truncate()
-                        .child(trf("Game version: {label}", &[("label", &current)])),
-                )
-                .child(ui::icon("arrow-down-01", 16., white(ink::NOTE)))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.version_menu = !this.version_menu;
-                    cx.notify();
-                })),
-            &t,
-        );
-        let row = |id: String, on: bool, title: String, note: String, pick: Option<String>| {
-            list_choice(id, on, &t)
-                .py(px(10.))
-                .child(choice_text(title, note).flex_1())
-                .child(tick(on, soft))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if let Some(d) = &mut this.instances.dialog {
-                        d.pin = pick.clone();
-                    }
-                    this.version_menu = false;
-                    cx.notify();
-                }))
-        };
         let details = self.followed_version(channel).map_or_else(
             || tr("No version installed").to_string(),
             |tag| {
@@ -1149,13 +1258,17 @@ impl Launcher {
                 )
             },
         );
-        let mut rows = vec![row(
-            "horizon-version-latest".into(),
-            pin.is_none(),
-            tr("Latest").to_string(),
-            details,
-            None,
-        )];
+        // An earlier Minecraft version has no "Latest" to follow: its builds are all there is.
+        let mut rows = Vec::new();
+        if earlier.is_none() {
+            rows.push(row(
+                "horizon-version-latest".into(),
+                pin.is_none(),
+                tr("Latest").to_string(),
+                details,
+                None,
+            ));
+        }
         for tag in &builds {
             rows.push(row(
                 format!("horizon-version-{tag}"),
@@ -1198,14 +1311,27 @@ impl Launcher {
                     .child(empty),
             );
         }
+        let engine = fold(
+            "horizon-version-menu",
+            trf("Engine version: {label}", &[("label", &shown)]),
+            open,
+            list,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.version_menu = !this.version_menu;
+                this.minecraft_menu = false;
+                cx.notify();
+            }),
+            &t,
+        );
         let body = div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(div().flex().child(segs))
-            .child(note)
-            .child(div().mt(px(6.)).child(button))
-            .children(open.then_some(list));
+            .children(minecraft.map(|m| div().mb(px(6.)).child(m)))
+            .when(earlier.is_none(), |d| {
+                d.child(div().flex().child(segs)).child(note)
+            })
+            .child(div().mt(px(6.)).child(engine));
         section(tr("Version").into(), None, body)
     }
 

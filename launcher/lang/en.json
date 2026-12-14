@@ -476,7 +476,6 @@
   "Game mode": "Game mode",
   "Game saves and instances": "Game saves and instances",
   "Game version": "Game version",
-  "Game version: {label}": "Game version: {label}",
   "GameMode": "GameMode",
   "Gather, build and stay alive": "Gather, build and stay alive",
   "General": "General",
@@ -1840,5 +1839,6 @@
   "← All servers": "← All servers",
   "← Newer": "← Newer",
   "Last updated {date}": "Last updated {date}",
-  "Worlds from a newer version may not open correctly here.": "Worlds from a newer version may not open correctly here."
+  "Worlds from a newer version may not open correctly here.": "Worlds from a newer version may not open correctly here.",
+  "Engine version: {label}": "Engine version: {label}"
 }

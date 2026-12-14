@@ -102,6 +102,7 @@ impl Launcher {
             versions_folded: Default::default(),
             settings_marked: 0,
             version_menu: false,
+            minecraft_menu: false,
             sheet_size: None,
             mods_sticky: sticky::Sticky::default(),
             long_list: cull::Cull::default(),

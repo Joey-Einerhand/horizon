@@ -1372,5 +1372,6 @@
   "You have no single-player world yet: play one first, or choose New world.": "Você ainda não tem um mundo de um jogador: jogue um primeiro ou escolha Novo mundo.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Worlds from a newer version may not open correctly here.": "Worlds from a newer version may not open correctly here."
+  "Worlds from a newer version may not open correctly here.": "Worlds from a newer version may not open correctly here.",
+  "Engine version: {label}": "Engine version: {label}"
 }

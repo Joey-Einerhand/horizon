@@ -1489,7 +1489,6 @@
   "Function replacement: {count} functions patched by {rows} mixins, without rebuilding the game (copy {copy} ms, horizon-mixins {tool} ms, compile {compile} ms, total {total} ms)": "函数替换：{count} 个函数由 {rows} 个 mixin 修补，无需重新构建游戏（复制 {copy} ms、horizon-mixins {tool} ms、编译 {compile} ms、总计 {total} ms）",
   "Game downloads and launcher data": "游戏下载文件和启动器数据",
   "Game saves and instances": "游戏存档和实例",
-  "Game version: {label}": "游戏版本：{label}",
   "Generate the wasm standard library from the same checkout with cargo run --locked -p cargo-horizon-mod -- wasm-std {path}": "使用 cargo run --locked -p cargo-horizon-mod -- wasm-std {path} 从同一个检出版本生成 wasm 标准库",
   "Getting ready to build": "正在准备构建",
   "Getting the mod tools for {build}: {done} of {total} MB": "正在获取 {build} 的模组工具：{done}/{total} MB",
@@ -1935,5 +1934,6 @@
   "{file} is an unsigned game build: if you trust it, import it with horizon-launcher import-build --trust-unsigned.": "{file} 是未签名的游戏构建：如果你信任它，请使用 horizon-launcher import-build --trust-unsigned 导入。",
   "the pinned address has no host": "固定的地址没有主机",
   "Last updated {date}": "最后更新于 {date}",
-  "Worlds from a newer version may not open correctly here.": "来自较新版本的世界可能无法在这里正确打开。"
+  "Worlds from a newer version may not open correctly here.": "来自较新版本的世界可能无法在这里正确打开。",
+  "Engine version: {label}": "引擎版本：{label}"
 }

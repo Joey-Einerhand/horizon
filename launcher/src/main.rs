@@ -283,6 +283,8 @@ struct Launcher {
     settings_marked: usize,
     /// The Game version dropdown of the instance dialog and sheet is open.
     version_menu: bool,
+    /// The instance dialog's Minecraft version picker is open (#23669).
+    minecraft_menu: bool,
     /// The instance sheet's Storage: which instance was measured, and its size once known.
     sheet_size: Option<(String, Option<u64>)>,
     /// The Mods page's project card, kept in view beside its list.
