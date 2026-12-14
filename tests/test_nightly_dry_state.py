@@ -13,7 +13,7 @@ from unittest import mock
 from tools.ci import nightly
 
 ROOT = Path(__file__).resolve().parents[1]
-LOCK = '{"minecraft": {"version": "26.3"}}'
+LOCK = '{"minecraft": {"version": "30.1"}}'
 
 
 class DryStateTests(unittest.TestCase):
@@ -36,7 +36,7 @@ class DryStateTests(unittest.TestCase):
                 self.assertEqual(push.call_args.args[:2], ("a" * 40, expected))
                 self.assertEqual(output.call_args.kwargs["source"], expected)
                 # The notes name the Minecraft version the commit pins (the launcher groups builds by it).
-                self.assertIn("\n\nMinecraft version: 26.3\n\n", Path("nightly-notes.md").read_text())
+                self.assertIn("\n\nMinecraft version: 30.1\n\n", Path("nightly-notes.md").read_text())
                 # A dry run names its branch for the workflow's cleanup first, so a later failure still deletes it.
                 self.assertEqual([c.kwargs for c in output.call_args_list if "pushed" in c.kwargs],
                                  [{"pushed": expected}] if dry else [])
