@@ -25,7 +25,7 @@ this repository's checks passed (`checks` and `parity-main`), as for a release
 (release_train.green_main_head), or NIGHTLY_BASE when the caller gives that commit. It is published as the
 `nightly` pre-release; the previous one stays a week as nightly-<date>. Its notes name its Minecraft version
 (research-lock.json); the newest Nightly of each earlier Minecraft version stays for good as
-nightly-minecraft-<version>-<date>, so the launcher can still install it.
+nightly-minecraft-<version>-<date> on GitHub (launchers install from the signed releases list, not from here).
 On horizon-rust/horizon the Nightly is exactly main's commit (PR picks are refused), and the SDK built for that commit
 (`sdk-<sha>`, published first by nightly-build.yml) is its pair: its sdk.json goes into the Nightly's signed sums.
 Its notes list what reached main since the previous nightly, then the picked pull requests. Runs from main's

@@ -824,7 +824,10 @@ commit's source to build them ([modding/src/how-to/native-mods.md](modding/src/h
 ### Old builds of earlier Minecraft versions
 
 When a version port moves the pin (`research-lock.json` `minecraft.version`), the previous Minecraft version's last
-Nightly stays installable for good (#23669), so players can stay on it for a server, a world or their mods:
+Nightly stays published on GitHub for good (#23669): its release, files and notes, beside its permanent source tag.
+What launchers and servers install is a separate question: they read Horizon's signed releases list on
+`dl.playhorizon.dev` ([security.md](security.md), "Signed lists"), not GitHub's releases, so this rule doesn't decide
+which builds players can pick.
 
 - **Each Nightly names its Minecraft version.** `pick` reads `research-lock.json` at the built commit and writes
   `Minecraft version: <version>` into the notes, after the source line. `prune` adds that line to any Nightly whose
@@ -838,9 +841,8 @@ Nightly stays installable for good (#23669), so players can stay on it for a ser
   goes only when a newer kept Nightly of the same version exists, so a later build of an old version (a backport,
   #23670) replaces it. The rules read only the published releases, so a reverted pin bump or a run that stopped
   halfway needs nothing by hand.
-- **Launchers** take every `nightly-…` tag as a Nightly (`horizon_release_sign::is_nightly`) and list it by its
-  title, so they show a kept build like any other Nightly. They read only the newest 100 releases, though, so a
-  kept build is found by its tag (`git/matching-refs/tags/nightly-minecraft-`).
+- **Nothing that reads GitHub's releases breaks**: every `nightly-…` tag still reads as a Nightly
+  (`horizon_release_sign::is_nightly`), and a kept release keeps the title its version comes from.
 - `nightly.py prune --dry-run` prints what a run would rename, delete and fill in, and changes nothing.
 
 Builds of Minecraft 26.2 and older were pruned before this rule; their source tags remain.
