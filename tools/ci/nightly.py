@@ -184,7 +184,7 @@ def build_set(main: Ref, prs: list[dict], left_out: list[str], today: str, force
         if e["number"] in gone:
             left_out.append(f"#{e['number']} {e['title']}: its head {e['head'][:7]} is gone; ask for it again")
         elif bad := [f for f in ns.changed_files(main.sha, e["head"]) if ns.guarded(f, patterns)]:
-            left_out.append(f"#{e['number']} {e['title']}: changes `{bad[0]}`, which only Ludovic merges")
+            left_out.append(f"#{e['number']} {e['title']}: changes `{bad[0]}`, which only the council merges (CODEOWNERS)")
         else:
             kept.append(e)
     try:
