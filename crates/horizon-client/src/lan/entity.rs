@@ -1703,7 +1703,9 @@ impl Entities {
                             for &index in members {
                                 let index = index as usize;
                                 let p = &probes[index];
-                                if p.id == v.entity_id || !sees(v, p, chunks, held, alias, Some(&mut touched)) {
+                                if p.id == v.entity_id
+                                    || !sees(v, p, chunks, held, alias, Some(&mut touched))
+                                {
                                     continue;
                                 }
                                 if v.tracker.seen.contains_key(&p.id) {
@@ -1729,7 +1731,8 @@ impl Entities {
                         for (index, (p, &entity_moved)) in probes.iter().zip(is_moved).enumerate() {
                             let tracks = v.tracker.seen.contains_key(&p.id);
                             let flag = if p.id == v.entity_id
-                                || (entity_moved && !sees(v, p, chunks, held, alias, Some(&mut touched)))
+                                || (entity_moved
+                                    && !sees(v, p, chunks, held, alias, Some(&mut touched)))
                             {
                                 0
                             } else if tracks {
@@ -1755,7 +1758,9 @@ impl Entities {
                         for &index in moved {
                             let p = &probes[index];
                             let tracks = flags[index] & TRACKS != 0;
-                            if p.id != v.entity_id && sees(v, p, chunks, held, alias, Some(&mut touched)) {
+                            if p.id != v.entity_id
+                                && sees(v, p, chunks, held, alias, Some(&mut touched))
+                            {
                                 if !tracks {
                                     flags[index] = SEES;
                                     starts.push(index);
