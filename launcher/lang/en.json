@@ -1838,5 +1838,8 @@
   "{version}, with your mods": "{version}, with your mods",
   "~/.claude.json (or .mcp.json in a project)": "~/.claude.json (or .mcp.json in a project)",
   "← All servers": "← All servers",
-  "← Newer": "← Newer"
+  "← Newer": "← Newer",
+  "Last build: {build}": "Last build: {build}",
+  "Earlier Minecraft versions": "Earlier Minecraft versions",
+  "Worlds played in a newer version may not open correctly in an older one. The game offers a backup before it opens one.": "Worlds played in a newer version may not open correctly in an older one. The game offers a backup before it opens one."
 }

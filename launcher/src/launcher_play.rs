@@ -1094,6 +1094,7 @@ mod tests {
             asset: Some(("fixture".into(), 1)),
             prerelease: false,
             nightly: None,
+            minecraft: None,
         };
         QueuedInstall { release, source }
     }

@@ -344,6 +344,14 @@ impl Launcher {
                 let installed = self.installed.contains(&tag);
                 let selected = self.selected() == Some(&tag);
                 let mut meta = vec![release.date.clone()];
+                // The Minecraft version it plays, when the list names it (#23669).
+                if let Some(version) = release
+                    .minecraft
+                    .as_deref()
+                    .and_then(horizon_launcher::version_groups::name)
+                {
+                    meta.push(trf("Minecraft {version}", &[("version", version)]));
+                }
                 if let Some((_, size)) = release.asset {
                     meta.push(megabytes(size));
                 }

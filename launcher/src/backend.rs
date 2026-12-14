@@ -57,6 +57,9 @@ pub struct Release {
     /// signature are there, while `tag` is the version it installs as (`nightly-2026-10-28-0c02067`).
     /// None for a release.
     pub nightly: Option<String>,
+    /// The Minecraft version the build plays, as the signed list names it (`dist::Tag::minecraft`);
+    /// None when the list doesn't say. The Versions page groups builds by it.
+    pub minecraft: Option<String>,
 }
 
 pub mod api_fallback;
@@ -772,6 +775,7 @@ pub(crate) fn parse_releases(
             }),
             prerelease: false,
             nightly: None,
+            minecraft: t.minecraft.clone(),
         })
         .collect();
     // Stable: tags that compare equal keep the list's order.
@@ -5068,6 +5072,7 @@ mod tests {
                         size: a["size"].as_u64().unwrap_or(0),
                     })
                     .collect(),
+                minecraft: r["minecraft"].as_str().map(str::to_owned),
             })
             .collect();
         horizon_release_sign::dist::Releases {
@@ -5195,6 +5200,7 @@ mod tests {
                 sha256: "a".repeat(64),
                 size: 7,
             }],
+            minecraft: None,
         };
         let bases = [crate::dist::tests::serve(vec![(
             "nightly-2026-12-06-11cd443/SHA256SUMS".into(),
@@ -7035,6 +7041,7 @@ pub fn {f}("
             asset: Some(("u".into(), 1)),
             prerelease: false,
             nightly: None,
+            minecraft: None,
         };
         assert!(launcher_update(&[r(own_tag())]).is_none());
         assert_eq!(launcher_version(&own_tag()), Some(VERSION));
@@ -7055,6 +7062,7 @@ pub fn {f}("
             asset: Some(("u".into(), 1)),
             prerelease: false,
             nightly: Some("nightly".into()),
+            minecraft: None,
         };
         let installed = [
             "v0.2.81".to_owned(),
@@ -7115,6 +7123,7 @@ pub fn {f}("
             asset: Some(("u".into(), 1)),
             prerelease: false,
             nightly: None,
+            minecraft: None,
         };
         let mut list = vec![
             r("launcher-v0.16.0"),
@@ -7473,6 +7482,7 @@ pub fn {f}("
             asset: Some(("u".into(), 1)),
             prerelease: false,
             nightly: None,
+            minecraft: None,
         };
         let releases = [r("v2026.10.13"), r("v2026.10.12")];
         assert_eq!(
@@ -7908,6 +7918,7 @@ pub fn {f}("
             asset: Some(("u".into(), 1)),
             prerelease: false,
             nightly: None,
+            minecraft: None,
         };
         assert!(
             launcher_update_from(std::slice::from_ref(&release), "launcher@0.2.80-rc.1").is_some()
@@ -8939,6 +8950,7 @@ pub fn {f}("
                 asset: Some(("fixture".into(), 1)),
                 prerelease: false,
                 nightly: None,
+                minecraft: None,
             };
             install_tag_with(
                 tag,

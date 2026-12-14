@@ -1369,5 +1369,9 @@
   "Performance mode draws solid panels, without glass or blur.": "Modo de desempenho desenha painéis sólidos, sem vidro nem desfoque.",
   "This theme's night draws solid panels, without glass or blur.": "A noite deste tema desenha painéis sólidos, sem vidro nem desfoque.",
   "The server gets a copy: your single-player world stays as it is.": "O servidor recebe uma cópia: seu mundo de um jogador permanece como está.",
-  "You have no single-player world yet: play one first, or choose New world.": "Você ainda não tem um mundo de um jogador: jogue um primeiro ou escolha Novo mundo."
+  "You have no single-player world yet: play one first, or choose New world.": "Você ainda não tem um mundo de um jogador: jogue um primeiro ou escolha Novo mundo.",
+  "Last build: {build}": "Last build: {build}",
+  "Earlier Minecraft versions": "Earlier Minecraft versions",
+  "Worlds played in a newer version may not open correctly in an older one. The game offers a backup before it opens one.": "Worlds played in a newer version may not open correctly in an older one. The game offers a backup before it opens one.",
+  "Other builds": "Other builds"
 }

@@ -31,22 +31,33 @@ impl Launcher {
         while let Ok(msg) = self.rx.try_recv() {
             changed = true;
             match msg {
-                Msg::Releases(r) => {
+                Msg::Releases(mut r) => {
                     if let (Ok(_), Some(checked)) = (&r, self.checked) {
                         self.perf.record_since("launcher.release_list_ms", checked);
                     }
-                    if let Ok(list) = &r {
+                    if let Ok(list) = &mut r {
                         horizon_launcher::nightly::note_published(list);
                         // Nightlies of one day are ordered by when they came out, known now.
                         self.installed = backend::installed();
+                        // Builds here name their Minecraft version where the list doesn't.
+                        horizon_launcher::version_groups::fill_from_installed(
+                            list,
+                            &self.installed,
+                            backend::version_dir,
+                        );
                     }
                     self.releases = r.map_or_else(Load::Failed, Load::Ready);
                     self.notes.clear();
                     self.stale_list = stale_list();
                 }
-                Msg::ReleasesFromNetwork(list) => {
+                Msg::ReleasesFromNetwork(mut list) => {
                     horizon_launcher::nightly::note_published(&list);
                     self.installed = backend::installed();
+                    horizon_launcher::version_groups::fill_from_installed(
+                        &mut list,
+                        &self.installed,
+                        backend::version_dir,
+                    );
                     self.stable_failed = None;
                     self.releases = Load::Ready(list);
                     self.notes.clear();

@@ -60,6 +60,83 @@ fn nightly_card_text(release: &Release, same_day: bool) -> Option<(String, Strin
     Some((title, line))
 }
 
+/// One line of the Versions page's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Row {
+    /// A Minecraft version's name over its builds, or the heading of earlier versions with its note.
+    Heading { title: String, note: Option<String> },
+    /// A build's own card; `latest` on the newest, `older` over the first of the rest.
+    Build {
+        index: usize,
+        latest: bool,
+        older: bool,
+    },
+    /// An earlier Minecraft version: one card for its newest build.
+    Earlier { index: usize, minecraft: String },
+}
+
+impl Row {
+    /// The release the row shows, if it shows one.
+    fn release(&self) -> Option<usize> {
+        match self {
+            Row::Heading { .. } => None,
+            Row::Build { index, .. } | Row::Earlier { index, .. } => Some(*index),
+        }
+    }
+}
+
+/// The Versions page's rows for `releases` (newest first). By Minecraft version when the list names
+/// them (#23669): the current version's builds under its name, then each earlier version as one card
+/// with a note about older worlds, then the builds of no known version. Otherwise every build, as before.
+fn version_rows(releases: &[Release]) -> Vec<Row> {
+    let builds = |indexes: &[usize], first_latest: bool| {
+        indexes
+            .iter()
+            .enumerate()
+            .map(move |(k, &index)| Row::Build {
+                index,
+                latest: first_latest && k == 0,
+                older: first_latest && k == 1,
+            })
+            .collect::<Vec<_>>()
+    };
+    let Some(groups) = horizon_launcher::version_groups::groups(releases) else {
+        return builds(&(0..releases.len()).collect::<Vec<_>>(), true);
+    };
+    let mut rows = vec![Row::Heading {
+        title: trf(
+            "Minecraft {version}",
+            &[("version", &groups.current.minecraft)],
+        ),
+        note: None,
+    }];
+    rows.extend(builds(&groups.current.builds, true));
+    if !groups.earlier.is_empty() {
+        rows.push(Row::Heading {
+            title: tr("Earlier Minecraft versions").to_string(),
+            note: Some(
+                tr(
+                    "Worlds played in a newer version may not open correctly in an older one. \
+                    The game offers a backup before it opens one.",
+                )
+                .to_string(),
+            ),
+        });
+        rows.extend(groups.earlier.iter().map(|group| Row::Earlier {
+            index: group.builds[0],
+            minecraft: group.minecraft.clone(),
+        }));
+    }
+    if !groups.unknown.is_empty() {
+        rows.push(Row::Heading {
+            title: tr("Other builds").to_string(),
+            note: None,
+        });
+        rows.extend(builds(&groups.unknown, false));
+    }
+    rows
+}
+
 impl Launcher {
     /// Version `tag` as the Versions page titles it ("Nov 11 update", with its time when another
     /// update came out the same day, [`horizon_launcher::nightly::same_day_time`]), for any screen
@@ -306,7 +383,11 @@ impl Launcher {
             }
             Load::Ready(r) => r,
         };
-        let keep = |i: usize| {
+        let rows = version_rows(releases);
+        let keep = |row: usize| {
+            let Some(i) = rows[row].release() else {
+                return false;
+            };
             let tag = &releases[i].tag;
             self.installing.as_ref().is_some_and(|(t, _)| t == tag)
                 || self.install_error.as_ref().is_some_and(|(t, _)| t == tag)
@@ -315,43 +396,70 @@ impl Launcher {
         };
         let list = self.long_list.clone().column(
             &self.content_scroll.handle,
-            releases.len(),
+            rows.len(),
             10.,
             keep,
-            |i| {
-                let release = releases[i].clone();
-                let same_day = horizon_launcher::nightly::same_day_time(&release.tag).is_some();
-                let (title, mut line) =
-                    nightly_card_text(&release, same_day).unwrap_or_else(|| {
-                        let title = release
-                            .name
-                            .split_once(": ")
-                            .map(|(_, rest)| rest.to_string())
-                            .unwrap_or_else(|| release.name.clone());
-                        let title = if title.is_empty() {
-                            release.tag.clone()
-                        } else {
-                            title
-                        };
-                        (title, published(&release.date, &release.time))
-                    });
-                let right = self.glass_release_action(&release, cx);
-                let notes = self.glass_whats_new(&release, i == 0, cx);
-                let card = self
-                    .glass_version_card(&release.tag, title, &mut line, i == 0, on_disk, right)
-                    .children(notes);
-                if i == 1 {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .child(
-                            ui::text(13., FontWeight::NORMAL, ink::QUIET)
-                                .child(tr("Older versions")),
-                        )
-                        .child(card)
-                } else {
-                    card
+            |row| match &rows[row] {
+                Row::Heading { title, note } => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .when(row > 0, |d| d.mt(px(14.)))
+                    .child(ui::text(15., FontWeight::SEMIBOLD, ink::FULL).child(title.clone()))
+                    .children(
+                        note.clone()
+                            .map(|note| ui::text(13., FontWeight::NORMAL, ink::QUIET).child(note)),
+                    ),
+                Row::Earlier { index, minecraft } => {
+                    // One card per earlier Minecraft version: its newest build, nothing to open.
+                    let release = releases[*index].clone();
+                    let build = nightly_card_text(&release, false)
+                        .map(|(title, _)| title)
+                        .unwrap_or_else(|| published(&release.date, &release.time));
+                    let title = trf("Minecraft {version}", &[("version", minecraft)]);
+                    let mut line = trf("Last build: {build}", &[("build", &build)]);
+                    let right = self.glass_release_action(&release, cx);
+                    self.glass_version_card(&release.tag, title, &mut line, false, on_disk, right)
+                }
+                Row::Build {
+                    index,
+                    latest,
+                    older,
+                } => {
+                    let release = releases[*index].clone();
+                    let same_day = horizon_launcher::nightly::same_day_time(&release.tag).is_some();
+                    let (title, mut line) =
+                        nightly_card_text(&release, same_day).unwrap_or_else(|| {
+                            let title = release
+                                .name
+                                .split_once(": ")
+                                .map(|(_, rest)| rest.to_string())
+                                .unwrap_or_else(|| release.name.clone());
+                            let title = if title.is_empty() {
+                                release.tag.clone()
+                            } else {
+                                title
+                            };
+                            (title, published(&release.date, &release.time))
+                        });
+                    let right = self.glass_release_action(&release, cx);
+                    let notes = self.glass_whats_new(&release, *latest, cx);
+                    let card = self
+                        .glass_version_card(&release.tag, title, &mut line, *latest, on_disk, right)
+                        .children(notes);
+                    if *older {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .child(
+                                ui::text(13., FontWeight::NORMAL, ink::QUIET)
+                                    .child(tr("Older versions")),
+                            )
+                            .child(card)
+                    } else {
+                        card
+                    }
                 }
             },
         );
@@ -935,6 +1043,7 @@ mod tests {
             asset: None,
             prerelease: true,
             nightly: Some("nightly".into()),
+            minecraft: None,
         };
 
         let (title, line) = nightly_card_text(&release, false).expect("nightlies have card text");
@@ -944,5 +1053,112 @@ mod tests {
         let (title, line) = nightly_card_text(&release, true).expect("nightlies have card text");
         assert_eq!(title, "Nov 7, 14:32 UTC update");
         assert_eq!(line, "");
+    }
+
+    fn build(tag: &str, minecraft: Option<&str>, current: bool) -> Release {
+        Release {
+            tag: tag.into(),
+            name: String::new(),
+            body: String::new(),
+            date: String::new(),
+            time: String::new(),
+            asset: None,
+            prerelease: !current,
+            nightly: Some("nightly".into()),
+            minecraft: minecraft.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_list_without_minecraft_versions_shows_every_build_as_before() {
+        let list = [
+            build("a", None, true),
+            build("b", None, false),
+            build("c", None, false),
+        ];
+        assert_eq!(
+            version_rows(&list),
+            vec![
+                Row::Build {
+                    index: 0,
+                    latest: true,
+                    older: false
+                },
+                Row::Build {
+                    index: 1,
+                    latest: false,
+                    older: true
+                },
+                Row::Build {
+                    index: 2,
+                    latest: false,
+                    older: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn earlier_minecraft_versions_get_one_card_each_under_a_note_about_old_worlds() {
+        let list = [
+            build("d", Some("26.4"), true),
+            build("c", Some("26.4"), false),
+            build("b", Some("26.3"), false),
+            build("a", None, false),
+        ];
+        let rows = version_rows(&list);
+        assert_eq!(
+            rows[0],
+            Row::Heading {
+                title: "Minecraft 26.4".into(),
+                note: None
+            }
+        );
+        assert_eq!(
+            rows[1],
+            Row::Build {
+                index: 0,
+                latest: true,
+                older: false
+            }
+        );
+        assert_eq!(
+            rows[2],
+            Row::Build {
+                index: 1,
+                latest: false,
+                older: true
+            }
+        );
+        assert!(
+            matches!(&rows[3], Row::Heading { title, note: Some(_) } if title == "Earlier Minecraft versions")
+        );
+        assert_eq!(
+            rows[4],
+            Row::Earlier {
+                index: 2,
+                minecraft: "26.3".into()
+            }
+        );
+        assert_eq!(
+            rows[5],
+            Row::Heading {
+                title: "Other builds".into(),
+                note: None
+            }
+        );
+        assert_eq!(
+            rows[6],
+            Row::Build {
+                index: 3,
+                latest: false,
+                older: false
+            }
+        );
+        assert_eq!(rows.len(), 7);
+        assert_eq!(
+            rows.iter().filter_map(Row::release).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
     }
 }
