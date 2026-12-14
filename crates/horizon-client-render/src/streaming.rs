@@ -1792,6 +1792,7 @@ impl Streaming {
         s.remote = self.remote;
         // A region's streamer keeps its columns by the level's alias, as this one does.
         s.alias = self.alias.clone();
+        s.lod_alias = self.lod_alias.clone();
         s
     }
     /// Chunks (already finished, in a world) that moved into this streamer's world: what it keeps by column
