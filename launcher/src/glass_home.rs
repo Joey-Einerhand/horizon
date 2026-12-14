@@ -83,6 +83,7 @@ impl Launcher {
                 .items_center()
                 .gap(px(10.))
                 .child(self.play_group(tag, prepared || java.is_some(), cx))
+                .children(self.version_chip(cx))
                 .children(Some(mods))
                 .children(self.folder_group(java.is_none(), cx))
                 .children(settings(self, cx))
@@ -100,6 +101,7 @@ impl Launcher {
                         .items_center()
                         .gap(px(10.))
                         .child(self.play_group(tag, prepared || java.is_some(), cx))
+                        .children(self.version_chip(cx))
                         .children(self.folder_group(java.is_none(), cx))
                         .children(settings(self, cx)),
                 )
@@ -248,7 +250,6 @@ impl Launcher {
             44.,
             FontWeight::SEMIBOLD,
         );
-        let version = self.version_chip(cx);
         let whats_new = self.whats_new_link(cx);
         div()
             .mt(px(16.))
@@ -291,7 +292,6 @@ impl Launcher {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
-                    .children(version)
                     .children(whats_new),
             )
     }
@@ -984,14 +984,43 @@ impl Launcher {
         )
     }
 
-    /// What the instance plays, at the title's right: "Latest version", "Nov 11 update",
-    /// "26.3 · Fabric 0.17". Its versions are in instance settings, which a click opens on
-    /// Installation.
+    /// A Horizon instance's Minecraft version and whether its build is the newest: "26.4 · Latest",
+    /// or "26.3 · Dec 6" with the day its build came out. None when the list names no version for it.
+    fn minecraft_label(&self, instance: &horizon_launcher::instances::Instance) -> Option<String> {
+        if instance.java.is_some() {
+            return None;
+        }
+        let Load::Ready(releases) = &self.releases else {
+            return None;
+        };
+        let tag = self.version_of(instance)?;
+        let build = releases.iter().find(|r| &r.tag == tag)?;
+        let minecraft = build
+            .minecraft
+            .as_deref()
+            .and_then(horizon_launcher::version_groups::name)?;
+        let newest = releases
+            .iter()
+            .find(|r| r.nightly.is_some() && !r.prerelease);
+        let when = match newest.is_some_and(|n| n.tag == build.tag) {
+            true => tr("Latest").to_string(),
+            false => glass_versions::published(&build.date, ""),
+        };
+        Some(format!("{minecraft} · {when}"))
+    }
+
+    /// What the instance plays, beside Play: "26.4 · Latest", "26.3 · Dec 6" (the Minecraft version
+    /// and, unless it is the newest build, the day its build came out), else "Latest version",
+    /// "Nov 11 update" or "26.3 · Fabric 0.17". Its versions are in instance settings, which a click
+    /// opens on Installation.
     fn version_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let instance = self.selected_instance()?.clone();
-        let label = self.sheet_version(&instance);
+        let label = self
+            .minecraft_label(&instance)
+            .unwrap_or_else(|| self.sheet_version(&instance));
         Some(
             hero_button("home-version", "package-01", label.into())
+                .h(px(TALL))
                 .tooltip(ui::tip(tr("Change the version in instance settings")))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::Installation);
