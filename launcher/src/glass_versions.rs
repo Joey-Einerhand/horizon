@@ -513,8 +513,8 @@ impl Launcher {
                     outdated,
                 } => {
                     // Current Minecraft version starts expanded; earlier versions start collapsed
-                    // so every version group and its warning banner are visible at a glance, while
-                    // clicking any group expands every build under it.
+                    // with their amber/red border and Outdated · Unsupported badge in the header,
+                    // revealing the full warning banner and builds when expanded.
                     let open = !*outdated ^ self.versions_folded.contains(minecraft);
                     let any_installed = builds
                         .iter()
@@ -550,8 +550,8 @@ impl Launcher {
                             })),
                         &t,
                     );
-                    // The head (and warning banner for outdated versions) on the panel; opened,
-                    // every build of this Minecraft version in a darker fold below it.
+                    // The head on the panel; opened, the warning banner (for outdated versions)
+                    // and every build of this Minecraft version in a darker fold below it.
                     crate::glass::plate(radius::MODAL)
                         .flex()
                         .flex_col()
@@ -559,15 +559,7 @@ impl Launcher {
                         .when(*outdated, |d| {
                             d.border_1().border_color(ui::warn().opacity(0.55))
                         })
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(14.))
-                                .p(px(24.))
-                                .child(toggle)
-                                .when(*outdated, |d| d.child(outdated_banner(minecraft))),
-                        )
+                        .child(div().flex().flex_col().p(px(24.)).child(toggle))
                         .when(open, |d| {
                             d.child(
                                 div()
@@ -577,6 +569,7 @@ impl Launcher {
                                     .p(px(20.))
                                     .bg(gpui::black().opacity(0.25))
                                     .rounded_b(px(radius::MODAL))
+                                    .when(*outdated, |d| d.child(outdated_banner(minecraft)))
                                     .children(builds.iter().enumerate().map(|(k, &i)| {
                                         self.glass_build_card(
                                             &releases[i],
@@ -603,21 +596,24 @@ impl Launcher {
                     .pt(px(14.))
                     .pb(px(4.))
                     .child(keyboard(
-                        div()
+                        crate::glass::float(radius::ROW)
                             .id("versions-outdated-hint")
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(radius::ROW))
+                            .flex()
+                            .items_center()
+                            .px(px(14.))
+                            .py(px(7.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(ui::white(0.06)))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.go(Page::Settings);
-                                this.settings_pane.scroll_to_top_of_item(3);
-                                cx.notify();
+                            .hover(|s| s.border_color(ui::white(ui::edge::HOVER)))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_settings_updates(window, cx);
                             }))
-                            .child(ui::text(13., FontWeight::NORMAL, ink::QUIET).child(tr(
-                                "Older Minecraft versions are hidden by default (Settings).",
-                            ))),
+                            .child(
+                                ui::text(13., FontWeight::MEDIUM, ink::STRONG)
+                                    .relative()
+                                    .child(tr(
+                                    "Older Minecraft versions are hidden by default (Settings).",
+                                )),
+                            ),
                         &t,
                     )),
             )
@@ -1416,8 +1412,9 @@ mod tests {
             build("c", Some("26.3"), false),
             build("b", Some("26.3"), false),
             build("old", Some("26.2"), false),
+            build("legacy", None, false),
         ];
-        // Nothing older installed: only Current 26.4 shows, and hidden = true.
+        // Nothing older or untagged installed: only Current 26.4 shows, and hidden = true.
         let (rows, hidden) = version_rows(&list, false, |_| false);
         assert!(hidden);
         assert_eq!(
@@ -1429,9 +1426,9 @@ mod tests {
             }]
         );
 
-        // One 26.3 build installed: keeps that installed build in an outdated group; hides 26.2
-        // and the uninstalled 26.3 build.
-        let (rows, hidden) = version_rows(&list, false, |i| i == 3);
+        // One 26.3 build and one untagged build installed: keeps those installed builds; hides
+        // 26.2 and the uninstalled 26.3 build.
+        let (rows, hidden) = version_rows(&list, false, |i| i == 3 || i == 5);
         assert!(hidden);
         assert_eq!(
             rows,
@@ -1445,6 +1442,12 @@ mod tests {
                     minecraft: "26.3".into(),
                     builds: vec![3],
                     outdated: true,
+                },
+                Row::Others,
+                Row::Build {
+                    index: 5,
+                    latest: false,
+                    older: false,
                 },
             ]
         );

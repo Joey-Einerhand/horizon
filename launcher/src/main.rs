@@ -287,6 +287,8 @@ struct Launcher {
     versions_folded: std::collections::HashSet<String>,
     /// The section the glass Settings list marked when last drawn (`glass_settings`).
     settings_marked: usize,
+    /// Window-space top of the Blocky Settings "Updates" heading, for scrolling straight to it.
+    blocks_updates_top: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
     /// The Game version dropdown of the instance dialog and sheet is open.
     version_menu: bool,
     /// The instance dialog's Minecraft version picker is open (#23669).

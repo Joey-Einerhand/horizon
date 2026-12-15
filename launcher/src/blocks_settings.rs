@@ -212,7 +212,19 @@ impl Launcher {
                     .flex_col()
                     .child(group("Account", "user").mt_0())
                     .child(accounts)
-                    .child(group("Updates", "reload"))
+                    .child(
+                        group("Updates", "reload").relative().child(
+                            gpui::canvas(
+                                {
+                                    let slot = self.blocks_updates_top.clone();
+                                    move |bounds, _, _| slot.set(Some(bounds.top()))
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_0(),
+                        ),
+                    )
                     .child(index_row(n + 1, "Horizon", Some(plain(&horizon)), horizon_action, &t))
                     .child(index_row(
                         n + 1,

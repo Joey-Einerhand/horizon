@@ -109,6 +109,7 @@ impl Launcher {
             whats_new_open: None,
             versions_folded: Default::default(),
             settings_marked: 0,
+            blocks_updates_top: std::rc::Rc::new(std::cell::Cell::new(None)),
             version_menu: false,
             minecraft_menu: false,
             sheet_size: None,
@@ -508,6 +509,57 @@ impl Launcher {
         self.language_menu = false;
         self.mods.browse.sort_menu = false;
         self.account_menu = false;
+    }
+
+    /// Opens Settings straight on the Updates section (in both Glass and Blocky), clearing any
+    /// active Settings search so Updates is always visible and scrolling after layout completes.
+    pub(crate) fn open_settings_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings_query.set(String::new());
+        self.go(Page::Settings);
+        if self.theme.glass {
+            self.settings_pane
+                .scroll_to_top_of_item(glass_settings::UPDATES_SECTION);
+            cx.notify();
+            // Next-frame callbacks run before that frame paints: two frames ensures Settings has
+            // laid out its sections before scrolling, then a third refreshes the active nav tab.
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |this, window, cx| {
+                    if this.theme.glass && this.page == Page::Settings {
+                        this.settings_pane
+                            .scroll_to_top_of_item(glass_settings::UPDATES_SECTION);
+                        cx.notify();
+                        cx.on_next_frame(window, |this, _, cx| {
+                            if this.theme.glass
+                                && this.page == Page::Settings
+                                && this.settings_section(glass_settings::SECTION_COUNT)
+                                    != this.settings_marked
+                            {
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            });
+        } else {
+            self.blocks_updates_top.set(None);
+            cx.notify();
+            cx.on_next_frame(window, |_, window, cx| {
+                cx.on_next_frame(window, |this, _, cx| {
+                    if !this.theme.glass && this.page == Page::Settings {
+                        if let Some(top) = this.blocks_updates_top.get() {
+                            let pane = this.content_scroll.handle.bounds();
+                            let scrolled = -this.content_scroll.handle.offset().y;
+                            let target = (top - pane.top() + scrolled - px(20.)).max(px(0.));
+                            let clamped = target.min(this.content_scroll.handle.max_offset().y);
+                            this.content_scroll
+                                .handle
+                                .set_offset(gpui::point(px(0.), -clamped));
+                            cx.notify();
+                        }
+                    }
+                });
+            });
+        }
     }
 
     /// The periodic check: as at startup, the release list (which Stable reads) is refreshed with

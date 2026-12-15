@@ -369,7 +369,7 @@ impl Launcher {
             keep,
             |row| match &rows[row] {
                 BlocksRow::Build { index, outdated } => self
-                    .blocks_release_row(&releases[*index], *outdated, &on_disk, cx)
+                    .blocks_release_row(&releases[*index], *outdated, false, &on_disk, cx)
                     .into_any_element(),
                 BlocksRow::Group {
                     minecraft,
@@ -486,7 +486,7 @@ impl Launcher {
                             ),
                         &t,
                     );
-                    let banner = outdated.then(|| {
+                    let banner = (*outdated && open).then(|| {
                         div()
                             .flex()
                             .items_start()
@@ -518,7 +518,13 @@ impl Launcher {
                         .when(open, |d| {
                             d.child(div().flex().flex_col().gap(px(8.)).children(
                                 builds.iter().map(|&i| {
-                                    self.blocks_release_row(&releases[i], *outdated, &on_disk, cx)
+                                    self.blocks_release_row(
+                                        &releases[i],
+                                        *outdated,
+                                        true,
+                                        &on_disk,
+                                        cx,
+                                    )
                                 }),
                             ))
                         })
@@ -538,9 +544,8 @@ impl Launcher {
                         .px(px(8.))
                         .py(px(4.))
                         .cursor_pointer()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.go(Page::Settings);
-                            cx.notify();
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_settings_updates(window, cx);
                         }))
                         .child(text(theme::CAPTION).text_color(t.muted).child(tr(
                             "Older Minecraft versions are hidden by default (Settings).",
@@ -552,11 +557,13 @@ impl Launcher {
     }
 
     /// One release's row on the blocky Versions page; marks `Outdated` when it belongs to an
-    /// earlier Minecraft version group.
+    /// earlier Minecraft version group. When `grouped` is true, omits the redundant Minecraft
+    /// version chip because the enclosing group card already names it.
     fn blocks_release_row(
         &self,
         release: &Release,
         outdated: bool,
+        grouped: bool,
         on_disk: &dyn Fn(&String) -> Option<u64>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -567,13 +574,15 @@ impl Launcher {
         let installed = self.installed.contains(&tag);
         let selected = self.selected() == Some(&tag);
         let mut meta = vec![release.date.clone()];
-        // The Minecraft version it plays, when the list names it (#23669).
-        if let Some(version) = release
-            .minecraft
-            .as_deref()
-            .and_then(horizon_launcher::version_groups::name)
-        {
-            meta.push(trf("Minecraft {version}", &[("version", version)]));
+        // The Minecraft version it plays, when shown outside a Minecraft version group (#23669).
+        if !grouped {
+            if let Some(version) = release
+                .minecraft
+                .as_deref()
+                .and_then(horizon_launcher::version_groups::name)
+            {
+                meta.push(trf("Minecraft {version}", &[("version", version)]));
+            }
         }
         if let Some((_, size)) = release.asset {
             meta.push(megabytes(size));
@@ -581,11 +590,7 @@ impl Launcher {
         if let Some(n) = on_disk(&tag) {
             meta.push(trf("{size} on disk", &[("size", &megabytes(n))]));
         }
-        let summary = release
-            .name
-            .split_once(": ")
-            .map(|(_, rest)| rest.to_string())
-            .unwrap_or_else(|| release.name.clone());
+        let summary = blocks_release_summary(&release);
         let right: gpui::AnyElement =
             if let Some((_, p)) = self.installing.as_ref().filter(|(t, _)| *t == tag) {
                 div()
@@ -667,6 +672,7 @@ impl Launcher {
             .as_ref()
             .filter(|(t, _)| *t == tag)
             .map(|(_, e)| e.clone());
+        let summary_el = summary.map(|s| text(theme::UI).text_color(t.muted).truncate().child(s));
         let id = SharedString::from(format!("release-{tag}"));
         let row = div()
             .id(id.clone())
@@ -717,12 +723,7 @@ impl Launcher {
                                         )
                                     }),
                             )
-                            .child(
-                                text(theme::UI)
-                                    .text_color(t.muted)
-                                    .truncate()
-                                    .child(summary),
-                            ),
+                            .children(summary_el),
                     )
                     .child(
                         div()
@@ -746,5 +747,74 @@ impl Launcher {
             .children(error.map(|e| notice(e, &t)))
             .child(notes);
         track_hover(row, id)
+    }
+}
+
+/// Optional subtitle for a Blocky release row. Omits standard Nightly titles (`Nightly YYYY-MM-DD
+/// · <commit>`) because `version_tag` already shows `Nightly · <commit>` and the metadata line
+/// shows the date; keeps custom `: <summary>` notes and distinct non-nightly titles.
+fn blocks_release_summary(release: &Release) -> Option<String> {
+    if let Some((_, rest)) = release.name.split_once(": ") {
+        let rest = rest.trim();
+        return (!rest.is_empty()).then(|| rest.to_owned());
+    }
+    let trimmed = release.name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if release.nightly.is_some()
+        && horizon_launcher::nightly::label(&release.tag).is_some()
+        && trimmed.starts_with("Nightly")
+    {
+        return None;
+    }
+    (trimmed != release.tag && trimmed != release.tag.trim_start_matches('v'))
+        .then(|| trimmed.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release(tag: &str, name: &str, nightly: bool) -> Release {
+        Release {
+            tag: tag.into(),
+            name: name.into(),
+            body: String::new(),
+            date: "2026-12-15".into(),
+            time: String::new(),
+            asset: None,
+            prerelease: false,
+            nightly: nightly.then(|| "nightly".into()),
+            minecraft: Some("26.4".into()),
+        }
+    }
+
+    #[test]
+    fn blocks_release_summary_drops_duplicate_nightly_title_and_keeps_custom_notes() {
+        assert_eq!(
+            blocks_release_summary(&release(
+                "nightly-2026-12-15-a1b2c3d",
+                "Nightly 2026-12-15 · a1b2c3d",
+                true,
+            )),
+            None
+        );
+        assert_eq!(
+            blocks_release_summary(&release(
+                "nightly-2026-12-15-a1b2c3d",
+                "Nightly 2026-12-15 · a1b2c3d: Crash fix",
+                true,
+            )),
+            Some("Crash fix".into())
+        );
+        assert_eq!(
+            blocks_release_summary(&release("v0.2.0", "v0.2.0: Winter update", false)),
+            Some("Winter update".into())
+        );
+        assert_eq!(
+            blocks_release_summary(&release("v0.2.0", "v0.2.0", false)),
+            None
+        );
     }
 }

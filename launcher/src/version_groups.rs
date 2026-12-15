@@ -98,12 +98,13 @@ pub fn is_outdated_minecraft(releases: &[Release], tag: &str) -> bool {
 
 /// Filters `groups` for the Versions page according to `show_outdated`.
 ///
-/// When `show_outdated` is `true`, every earlier Minecraft version group and all of its builds are
-/// kept. When `show_outdated` is `false`, earlier groups keep only builds where `keep_build(index)`
-/// returns `true` (such as builds already installed on disk, installing, or removing), dropping
-/// earlier groups with no kept builds.
+/// When `show_outdated` is `true`, every earlier Minecraft version group, every untagged build,
+/// and all of their builds are kept. When `show_outdated` is `false`, earlier groups and untagged
+/// (`unknown`) builds keep only entries where `keep_build(index)` returns `true` (such as builds
+/// already installed on disk, installing, or removing), dropping earlier groups with no kept
+/// builds.
 ///
-/// Returns the filtered groups and whether any earlier Minecraft version builds were hidden.
+/// Returns the filtered groups and whether any earlier or untagged builds were hidden.
 pub fn filter_for_versions(
     groups: Groups,
     show_outdated: bool,
@@ -131,11 +132,20 @@ pub fn filter_for_versions(
             });
         }
     }
+    let unknown_total = groups.unknown.len();
+    let unknown: Vec<usize> = groups
+        .unknown
+        .into_iter()
+        .filter(|&i| keep_build(i))
+        .collect();
+    if unknown.len() < unknown_total {
+        any_hidden = true;
+    }
     (
         Groups {
             current: groups.current,
             earlier,
-            unknown: groups.unknown,
+            unknown,
         },
         any_hidden,
     )
@@ -344,17 +354,17 @@ mod tests {
         ];
         let base = groups(&list).unwrap();
 
-        // Off with nothing older installed: only current + unknown remain, and hidden = true.
+        // Off with nothing older or untagged installed: only current remains, and hidden = true.
         let (filtered, hidden) = filter_for_versions(base.clone(), false, |_| false);
         assert!(hidden);
         assert_eq!(filtered.current.minecraft, "26.4");
         assert_eq!(filtered.current.builds, vec![0, 1]);
         assert!(filtered.earlier.is_empty());
-        assert_eq!(filtered.unknown, vec![5]);
+        assert!(filtered.unknown.is_empty());
 
-        // Off with one older 26.3 build installed: keeps that installed build only; hides 26.2
-        // and the uninstalled 26.3 build.
-        let (filtered, hidden) = filter_for_versions(base.clone(), false, |i| i == 3);
+        // Off with one older 26.3 build and one untagged build installed: keeps those installed
+        // builds only; hides 26.2 and the uninstalled 26.3 build.
+        let (filtered, hidden) = filter_for_versions(base.clone(), false, |i| i == 3 || i == 5);
         assert!(hidden);
         assert_eq!(filtered.current.builds, vec![0, 1]);
         assert_eq!(
@@ -364,8 +374,9 @@ mod tests {
                 builds: vec![3],
             }]
         );
+        assert_eq!(filtered.unknown, vec![5]);
 
-        // Opted in: keeps every earlier group and all of its builds; hidden = false.
+        // Opted in: keeps every earlier group, untagged builds, and all builds; hidden = false.
         let (shown, hidden) = filter_for_versions(base, true, |_| false);
         assert!(!hidden);
         assert_eq!(shown.current.builds, vec![0, 1]);
@@ -382,6 +393,24 @@ mod tests {
                 },
             ]
         );
+        assert_eq!(shown.unknown, vec![5]);
+    }
+
+    #[test]
+    fn filter_for_versions_sets_hidden_when_only_untagged_builds_are_hidden() {
+        let list = [
+            build("nightly-2027-01-03-ccccccc", Some("26.4"), true),
+            build("nightly-2026-11-01-7777777", None, false),
+        ];
+        let base = groups(&list).unwrap();
+        let (filtered, hidden) = filter_for_versions(base.clone(), false, |_| false);
+        assert!(hidden);
+        assert!(filtered.earlier.is_empty());
+        assert!(filtered.unknown.is_empty());
+
+        let (kept, hidden) = filter_for_versions(base, false, |i| i == 1);
+        assert!(!hidden);
+        assert_eq!(kept.unknown, vec![1]);
     }
 
     #[test]
