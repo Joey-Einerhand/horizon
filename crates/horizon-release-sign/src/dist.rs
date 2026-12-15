@@ -496,9 +496,10 @@ pub struct Tag {
     pub sums: String,
     pub files: Vec<File>,
     /// The Minecraft version a game build plays (its `research-lock.json`'s `minecraft.version`), when
-    /// the publisher names it: the launcher's Versions page groups builds by it (#23669). None for
-    /// other tags and in lists published before it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// the publisher names it (serialized as `"minecraft"` on `dl.playhorizon.dev/dist/releases.json`,
+    /// also accepting `"minecraft_version"`): the launcher's Versions page groups builds by it
+    /// (#23669). None for other tags and in lists published before it.
+    #[serde(default, alias = "minecraft_version")]
     pub minecraft: Option<String>,
 }
 

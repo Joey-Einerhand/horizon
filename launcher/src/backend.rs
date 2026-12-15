@@ -5251,7 +5251,10 @@ mod tests {
                         size: a["size"].as_u64().unwrap_or(0),
                     })
                     .collect(),
-                minecraft: r["minecraft"].as_str().map(str::to_owned),
+                minecraft: r["minecraft"]
+                    .as_str()
+                    .or_else(|| r["minecraft_version"].as_str())
+                    .map(str::to_owned),
             })
             .collect();
         horizon_release_sign::dist::Releases {
