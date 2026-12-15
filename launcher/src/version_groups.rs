@@ -38,7 +38,9 @@ pub struct Groups {
 
 /// `releases` (newest first, as [`crate::backend::releases`] gives them) by Minecraft version. The current
 /// version is the current Nightly's (the newest one with a build here, the one updates install), else the
-/// newest build's that names one. None when no build names a version: the page lists them as before.
+/// newest build's that names one. Returns `None` when no build names a version, or when the current
+/// Nightly itself lacks valid Minecraft metadata (falling back to the flat list so the actual current
+/// Nightly stays visible and an older tagged build is never promoted to Current).
 pub fn groups(releases: &[Release]) -> Option<Groups> {
     let mut found: Vec<Group> = Vec::new();
     let mut unknown = Vec::new();
@@ -55,16 +57,19 @@ pub fn groups(releases: &[Release]) -> Option<Groups> {
             }),
         }
     }
-    let current_nightly = releases
-        .iter()
-        .position(|r| r.nightly.is_some() && !r.prerelease)
-        .and_then(|i| releases[i].minecraft.as_deref().and_then(name));
-    let at = current_nightly
-        .and_then(|v| found.iter().position(|g| g.minecraft == v))
-        .unwrap_or(0);
     if found.is_empty() {
         return None;
     }
+    let at = match releases
+        .iter()
+        .find(|r| r.nightly.is_some() && !r.prerelease)
+    {
+        Some(nightly) => {
+            let version = nightly.minecraft.as_deref().and_then(name)?;
+            found.iter().position(|g| g.minecraft == version)?
+        }
+        None => 0,
+    };
     let current = found.remove(at);
     Some(Groups {
         current,
@@ -219,6 +224,21 @@ mod tests {
         let list = [build("nightly-2026-12-13-7ec3f5b", None, true)];
         assert_eq!(groups(&list), None);
         assert_eq!(groups(&[]), None);
+    }
+
+    #[test]
+    fn missing_or_invalid_minecraft_on_current_nightly_falls_back_to_flat_list() {
+        let missing = [
+            build("nightly-2027-01-03-ccccccc", None, true),
+            build("nightly-2026-12-13-aaaaaaa", Some("26.3"), false),
+        ];
+        assert_eq!(groups(&missing), None);
+
+        let invalid = [
+            build("nightly-2027-01-03-ccccccc", Some("<bad>"), true),
+            build("nightly-2026-12-13-aaaaaaa", Some("26.3"), false),
+        ];
+        assert_eq!(groups(&invalid), None);
     }
 
     #[test]

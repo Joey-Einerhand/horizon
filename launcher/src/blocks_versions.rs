@@ -42,7 +42,7 @@ impl Launcher {
                             .tooltip(crate::glass_ui::tip(tip))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 if let Err(e) = this.use_version_for(&id, &t1) {
-                                    this.install_error = Some((t1.clone(), e));
+                                    this.record_install_error(t1.clone(), e);
                                 }
                                 cx.notify();
                             }))
@@ -312,12 +312,7 @@ impl Launcher {
                     let (groups, hidden) = horizon_launcher::version_groups::filter_for_versions(
                         groups,
                         self.settings.show_outdated_versions,
-                        |i| {
-                            let tag = &releases[i].tag;
-                            self.installed.contains(tag)
-                                || self.removing.contains(tag)
-                                || self.installing.as_ref().is_some_and(|(t, _)| t == tag)
-                        },
+                        |i| self.keep_version_row(&releases[i].tag),
                     );
                     let mut rows = vec![BlocksRow::Group {
                         minecraft: groups.current.minecraft,
@@ -333,7 +328,7 @@ impl Launcher {
                         rows.push(BlocksRow::Others);
                         rows.extend(groups.unknown.into_iter().map(|index| BlocksRow::Build {
                             index,
-                            outdated: false,
+                            outdated: true,
                         }));
                     }
                     (rows, hidden)
@@ -376,7 +371,16 @@ impl Launcher {
                     builds,
                     outdated,
                 } => {
-                    let open = !*outdated ^ self.versions_folded.contains(minecraft);
+                    let has_error = builds.iter().any(|&i| {
+                        self.install_error
+                            .as_ref()
+                            .is_some_and(|(t, _)| t == &releases[i].tag)
+                    });
+                    let open = self
+                        .versions_open
+                        .get(minecraft)
+                        .copied()
+                        .unwrap_or(!*outdated || has_error);
                     let newest = &releases[builds[0]];
                     let any_installed = builds
                         .iter()
@@ -435,9 +439,7 @@ impl Launcher {
                             .gap(px(16.))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                if !this.versions_folded.remove(&version) {
-                                    this.versions_folded.insert(version.clone());
-                                }
+                                this.versions_open.insert(version.clone(), !open);
                                 cx.notify();
                             }))
                             .child(

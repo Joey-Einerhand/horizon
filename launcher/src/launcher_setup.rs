@@ -80,6 +80,13 @@ impl Launcher {
             });
         }
         let installed = backend::installed();
+        let installed_minecraft = installed
+            .iter()
+            .filter_map(|tag| {
+                horizon_launcher::version_groups::installed_minecraft(&backend::version_dir(tag))
+                    .map(|mc| (tag.clone(), mc))
+            })
+            .collect();
         settings.keep_installed_selection(&installed);
         // The one-time migration from the global native permission: mods turned on now are
         // grandfathered per-mod, so only a new or changed native mod asks again.
@@ -107,7 +114,7 @@ impl Launcher {
             settings_query_focus: cx.focus_handle(),
             settings_query_focused: false,
             whats_new_open: None,
-            versions_folded: Default::default(),
+            versions_open: HashMap::new(),
             settings_marked: 0,
             blocks_updates_top: std::rc::Rc::new(std::cell::Cell::new(None)),
             version_menu: false,
@@ -134,6 +141,7 @@ impl Launcher {
             releases: Load::Loading,
             stale_list: None,
             installed,
+            installed_minecraft,
             installing: None,
             removing: Vec::new(),
             disk: Vec::new(),

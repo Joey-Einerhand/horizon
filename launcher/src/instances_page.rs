@@ -604,7 +604,7 @@ impl Launcher {
                         }
                     }
                     Err(e) => {
-                        this.installed = backend::installed();
+                        this.refresh_installed();
                         if let Some(d) = &mut this.instances.dialog {
                             d.busy = false;
                             d.error = Some(e);

@@ -20,6 +20,14 @@ pub(super) const SIDE_BY_SIDE: f32 = 1200.;
 /// Under this window width the top bar's tabs tighten and Settings' sections go above the page.
 pub(super) const COMPACT: f32 = 1180.;
 
+/// Why Home's version chip carries the Outdated warning treatment.
+enum OutdatedChip {
+    /// Known earlier Minecraft version (e.g. `"26.3"`).
+    Minecraft(String),
+    /// Retained listed legacy release without Minecraft metadata in a grouped catalog.
+    Legacy,
+}
+
 /// The Version menu's state (Home's picker).
 #[derive(Default)]
 pub(super) struct PickerState {
@@ -985,11 +993,12 @@ impl Launcher {
     }
 
     /// A Horizon instance's Minecraft version label (`"26.4 · Latest"` or `"26.3 · Dec 13"`) and,
-    /// when it plays an earlier/outdated Minecraft version, that Minecraft version string.
+    /// when it plays an outdated build (an earlier Minecraft version or a listed legacy untagged
+    /// release in a grouped catalog), the warning reason.
     fn minecraft_chip(
         &self,
         instance: &horizon_launcher::instances::Instance,
-    ) -> Option<(String, Option<String>)> {
+    ) -> Option<(String, Option<OutdatedChip>)> {
         if instance.java.is_some() {
             return None;
         }
@@ -1004,18 +1013,28 @@ impl Launcher {
             .as_deref()
             .or_else(|| self.version_of(instance).map(String::as_str))
             .or_else(|| newest.map(|r| r.tag.as_str()))?;
-        let build = releases.iter().find(|r| r.tag == tag)?;
-        let minecraft = build
-            .minecraft
-            .as_deref()
-            .and_then(horizon_launcher::version_groups::name)?;
-        let when = match newest.is_some_and(|n| n.tag == build.tag) {
-            true => tr("Latest").to_string(),
-            false => glass_versions::published(&build.date, ""),
-        };
-        let outdated = horizon_launcher::version_groups::outdated_minecraft(releases, &build.tag)
-            .map(str::to_owned);
-        Some((format!("{minecraft} · {when}"), outdated))
+        let grouped = horizon_launcher::version_groups::groups(releases);
+        let build = releases.iter().find(|r| r.tag == tag);
+        if let Some(minecraft) = self.minecraft_of_tag(tag) {
+            let when = match build {
+                Some(build) if newest.is_some_and(|n| n.tag == build.tag) => {
+                    tr("Latest").to_string()
+                }
+                Some(build) => glass_versions::published(&build.date, ""),
+                None => horizon_launcher::nightly::published(tag)
+                    .map(|(date, _)| glass_versions::published(&date, ""))
+                    .unwrap_or_else(|| self.version_label(tag)),
+            };
+            let outdated = grouped
+                .as_ref()
+                .filter(|g| g.current.minecraft != minecraft)
+                .map(|_| OutdatedChip::Minecraft(minecraft.to_owned()));
+            return Some((format!("{minecraft} · {when}"), outdated));
+        }
+        if grouped.is_some() && build.is_some() {
+            return Some((self.sheet_version(instance), Some(OutdatedChip::Legacy)));
+        }
+        None
     }
 
     /// What the instance plays, beside Play: "26.4 · Latest", "26.3 · Dec 6" (the Minecraft version
@@ -1024,11 +1043,22 @@ impl Launcher {
     /// the button with a clear warning accent and an `Outdated` badge so players never forget.
     fn version_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let instance = self.selected_instance()?.clone();
-        let (label, outdated_mc) = match self.minecraft_chip(&instance) {
+        let (label, outdated_chip) = match self.minecraft_chip(&instance) {
             Some((label, outdated)) => (label, outdated),
             None => (self.sheet_version(&instance), None),
         };
-        let button = if let Some(mc_ver) = outdated_mc {
+        let button = if let Some(outdated_reason) = outdated_chip {
+            let tip = match outdated_reason {
+                OutdatedChip::Minecraft(mc_ver) => trf(
+                    "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.",
+                    &[("version", &mc_ver)],
+                ),
+                OutdatedChip::Legacy => format!(
+                    "{} — {}",
+                    tr("Outdated · Unsupported"),
+                    tr("Change the version in instance settings"),
+                ),
+            };
             let id = SharedString::from("home-version");
             let warn = ui::warn();
             let danger = ui::danger();
@@ -1076,10 +1106,7 @@ impl Launcher {
                     .child(ui::icon("information-circle", 18., warn).relative())
                     .child(div().relative().child(label))
                     .child(div().relative().child(glass_versions::outdated_tag()))
-                    .tooltip(ui::tip(trf(
-                        "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.",
-                        &[("version", &mc_ver)],
-                    ))),
+                    .tooltip(ui::tip(tip)),
                 id,
             )
         } else {

@@ -283,8 +283,9 @@ struct Launcher {
     settings_query_focused: bool,
     /// The tags whose "What's new" the glass Versions page shows open; None is the newest's.
     whats_new_open: Option<std::collections::HashSet<String>>,
-    /// The Minecraft versions whose panel the Versions page shows folded (#23669).
-    versions_folded: std::collections::HashSet<String>,
+    /// Explicit open/closed choice per Minecraft version on the Versions page (#23669).
+    /// Absent entries use the default (current open, earlier closed unless an error is shown).
+    versions_open: HashMap<String, bool>,
     /// The section the glass Settings list marked when last drawn (`glass_settings`).
     settings_marked: usize,
     /// Window-space top of the Blocky Settings "Updates" heading, for scrolling straight to it.
@@ -331,6 +332,9 @@ struct Launcher {
     /// "Horizon's update list is N days old", when the releases list is (`dist::stale_notice`).
     stale_list: Option<String>,
     installed: Vec<String>,
+    /// Cached `research-lock.json` Minecraft version per installed tag, refreshed alongside
+    /// `installed` so render never touches disk.
+    installed_minecraft: HashMap<String, String>,
     installing: Option<(String, f32)>,
     /// The versions being deleted on background threads. Each is already out of `installed`, so
     /// nothing can launch, select or prepare it, and its row can't install or remove it again.
@@ -708,6 +712,63 @@ fn key_bindings() -> Vec<KeyBinding> {
 #[cfg(not(target_os = "macos"))]
 fn key_bindings() -> Vec<KeyBinding> {
     Vec::new()
+}
+
+impl Launcher {
+    /// Refreshes `self.installed` from disk, refreshes the cached `research-lock.json`
+    /// Minecraft versions for installed builds, and enriches any loaded release entries
+    /// missing Minecraft metadata.
+    pub(crate) fn refresh_installed(&mut self) {
+        self.installed = backend::installed();
+        self.installed_minecraft = self
+            .installed
+            .iter()
+            .filter_map(|tag| {
+                horizon_launcher::version_groups::installed_minecraft(&backend::version_dir(tag))
+                    .map(|mc| (tag.clone(), mc))
+            })
+            .collect();
+        if let Load::Ready(list) = &mut self.releases {
+            for release in list.iter_mut().filter(|r| r.minecraft.is_none()) {
+                if let Some(mc) = self.installed_minecraft.get(&release.tag) {
+                    release.minecraft = Some(mc.clone());
+                }
+            }
+        }
+    }
+
+    /// The validated Minecraft version `tag` plays, from signed release metadata or the
+    /// cached `research-lock.json` of an installed build.
+    pub(crate) fn minecraft_of_tag(&self, tag: &str) -> Option<&str> {
+        let from_releases = match &self.releases {
+            Load::Ready(list) => horizon_launcher::version_groups::minecraft_of(list, tag),
+            _ => None,
+        };
+        from_releases.or_else(|| self.installed_minecraft.get(tag).map(String::as_str))
+    }
+
+    /// Whether a build in an earlier Minecraft group or `Other builds` must remain visible on
+    /// the Versions page even when the outdated-versions opt-in is off.
+    pub(crate) fn keep_version_row(&self, tag: &str) -> bool {
+        self.installed.iter().any(|t| t == tag)
+            || self.removing.iter().any(|t| t == tag)
+            || self.installing.as_ref().is_some_and(|(t, _)| t == tag)
+            || self.install_error.as_ref().is_some_and(|(t, _)| t == tag)
+            || self
+                .instances
+                .list
+                .iter()
+                .any(|i| i.java.is_none() && i.version.as_deref() == Some(tag))
+    }
+
+    /// Records an actionable version error and clears any explicit fold choice on that
+    /// version's Minecraft group so the error is immediately surfaced.
+    pub(crate) fn record_install_error(&mut self, tag: String, error: String) {
+        if let Some(mc) = self.minecraft_of_tag(&tag).map(str::to_owned) {
+            self.versions_open.remove(&mc);
+        }
+        self.install_error = Some((tag, error));
+    }
 }
 
 /// A data folder that did not open starts on Settings, where the message, Retry and

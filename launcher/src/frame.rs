@@ -1132,10 +1132,8 @@ impl Launcher {
                         .when(!compact, |d| d.px(px(12.)))
                         .rounded(px(radius::CONTROL))
                         .bg(white(fill::ROW_HOVER))
-                        .border_1()
-                        .border_color(white(ui::edge::REST))
                         .cursor_pointer()
-                        .child(ui::hover_edge(&sp_id, radius::CONTROL, fill::HOVER, true))
+                        .child(ui::hover_edge(&sp_id, radius::CONTROL, fill::HOVER, false))
                         .child(ui::icon("favourite", 15., white(ink::SOFT)).relative())
                         .when(!compact, |d| {
                             d.child(

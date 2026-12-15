@@ -191,6 +191,7 @@ enum Row {
         index: usize,
         latest: bool,
         older: bool,
+        outdated: bool,
     },
     /// A Minecraft version's expandable panel: its name, support status, and every build of it.
     Group {
@@ -225,7 +226,7 @@ fn version_rows(
     show_outdated: bool,
     keep_build: impl FnMut(usize) -> bool,
 ) -> (Vec<Row>, bool) {
-    let builds = |indexes: &[usize], first_latest: bool| {
+    let builds = |indexes: &[usize], first_latest: bool, outdated: bool| {
         indexes
             .iter()
             .enumerate()
@@ -233,12 +234,13 @@ fn version_rows(
                 index,
                 latest: first_latest && k == 0,
                 older: first_latest && k == 1,
+                outdated,
             })
             .collect::<Vec<_>>()
     };
     let Some(groups) = horizon_launcher::version_groups::groups(releases) else {
         return (
-            builds(&(0..releases.len()).collect::<Vec<_>>(), true),
+            builds(&(0..releases.len()).collect::<Vec<_>>(), true, false),
             false,
         );
     };
@@ -256,7 +258,7 @@ fn version_rows(
     }));
     if !groups.unknown.is_empty() {
         rows.push(Row::Others);
-        rows.extend(builds(&groups.unknown, false));
+        rows.extend(builds(&groups.unknown, false, true));
     }
     (rows, hidden_earlier)
 }
@@ -482,10 +484,7 @@ impl Launcher {
         };
         let (rows, hidden_earlier) =
             version_rows(releases, self.settings.show_outdated_versions, |i| {
-                let tag = &releases[i].tag;
-                self.installed.contains(tag)
-                    || self.removing.contains(tag)
-                    || self.installing.as_ref().is_some_and(|(t, _)| t == tag)
+                self.keep_version_row(&releases[i].tag)
             });
         let keep = |row: usize| {
             rows[row].releases().iter().any(|&i| {
@@ -506,7 +505,15 @@ impl Launcher {
                     index,
                     latest,
                     older,
-                } => self.glass_build_card(&releases[*index], *latest, *older, false, on_disk, cx),
+                    outdated,
+                } => self.glass_build_card(
+                    &releases[*index],
+                    *latest,
+                    *older,
+                    *outdated,
+                    on_disk,
+                    cx,
+                ),
                 Row::Group {
                     minecraft,
                     builds,
@@ -514,8 +521,18 @@ impl Launcher {
                 } => {
                     // Current Minecraft version starts expanded; earlier versions start collapsed
                     // with their amber/red border and Outdated · Unsupported badge in the header,
-                    // revealing the full warning banner and builds when expanded.
-                    let open = !*outdated ^ self.versions_folded.contains(minecraft);
+                    // revealing the full warning banner and builds when expanded. Groups with an
+                    // actionable error open by default until explicitly folded.
+                    let has_error = builds.iter().any(|&i| {
+                        self.install_error
+                            .as_ref()
+                            .is_some_and(|(t, _)| t == &releases[i].tag)
+                    });
+                    let open = self
+                        .versions_open
+                        .get(minecraft)
+                        .copied()
+                        .unwrap_or(!*outdated || has_error);
                     let any_installed = builds
                         .iter()
                         .any(|&i| self.installed.contains(&releases[i].tag));
@@ -543,9 +560,7 @@ impl Launcher {
                             .id(SharedString::from(format!("minecraft-{minecraft}")))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                if !this.versions_folded.remove(&version) {
-                                    this.versions_folded.insert(version.clone());
-                                }
+                                this.versions_open.insert(version.clone(), !open);
                                 cx.notify();
                             })),
                         &t,
@@ -958,7 +973,7 @@ impl Launcher {
                     .tooltip(ui::tip(tip))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Err(e) = this.use_version_for(&id, &t1) {
-                            this.install_error = Some((t1.clone(), e));
+                            this.record_install_error(t1.clone(), e);
                         }
                         cx.notify();
                     })),
@@ -1350,17 +1365,48 @@ mod tests {
                     Row::Build {
                         index: 0,
                         latest: true,
-                        older: false
+                        older: false,
+                        outdated: false,
                     },
                     Row::Build {
                         index: 1,
                         latest: false,
-                        older: true
+                        older: true,
+                        outdated: false,
                     },
                     Row::Build {
                         index: 2,
                         latest: false,
-                        older: false
+                        older: false,
+                        outdated: false,
+                    },
+                ],
+                false,
+            )
+        );
+    }
+
+    #[test]
+    fn missing_minecraft_on_current_nightly_keeps_it_visible_and_latest_in_flat_fallback() {
+        let list = [
+            build("new-untagged", None, true),
+            build("old-tagged", Some("26.3"), false),
+        ];
+        assert_eq!(
+            version_rows(&list, false, |_| false),
+            (
+                vec![
+                    Row::Build {
+                        index: 0,
+                        latest: true,
+                        older: false,
+                        outdated: false,
+                    },
+                    Row::Build {
+                        index: 1,
+                        latest: false,
+                        older: true,
+                        outdated: false,
                     },
                 ],
                 false,
@@ -1396,7 +1442,8 @@ mod tests {
                 Row::Build {
                     index: 4,
                     latest: false,
-                    older: false
+                    older: false,
+                    outdated: true,
                 },
             ]
         );
@@ -1448,6 +1495,7 @@ mod tests {
                     index: 5,
                     latest: false,
                     older: false,
+                    outdated: true,
                 },
             ]
         );
