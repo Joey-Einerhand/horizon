@@ -99,6 +99,8 @@ pub struct World {
     path_type_cache: OnceLock<path_type_cache::PathTypeCache>,
     /// The dimension type's fire-source tag, resolved at entry and data reload.
     pub infiniburn: Option<Arc<horizon_world::level::data::BlockSet>>,
+    /// The `#horizon:golem_heads` block tag, resolved at entry and data reload.
+    pub golem_heads: Option<Arc<horizon_world::level::data::BlockSet>>,
     /// Server-owned mod data attached to this dimension.
     pub attachments: horizon_mod_runtime::attachments::Attachments,
     /// Mod-owned watered areas; never serialized with the world.
@@ -383,6 +385,7 @@ impl World {
         Self {
             path_type_cache: OnceLock::new(),
             infiniburn: None,
+            golem_heads: None,
             shape: LevelShape::OVERWORLD,
             generator_type: None,
             chunks: Default::default(),
