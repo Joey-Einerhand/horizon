@@ -7,19 +7,28 @@ use glass_instance::{choice_text, list_box, list_choice, section, tick};
 use horizon_launcher::instances::Channel;
 use horizon_theme::glass::{fill, ink, radius};
 
-/// A picker in the Versions page's fold style: `label` and a turning chevron on a 44 px head, and
-/// opened, `list` in a darker fold under it, both in one rounded frame.
-fn fold(
+/// Head configuration for a picker in the Versions page's fold style.
+struct FoldHead {
     id: &'static str,
     label: String,
+    badge: Option<Div>,
     open: bool,
+    warn: bool,
+}
+
+/// A picker in the Versions page's fold style: `label` (with optional status badge) and a turning
+/// chevron on a 44 px head, and opened, `list` in a darker fold under it, both in one rounded frame.
+fn fold(
+    head: FoldHead,
     list: Stateful<Div>,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     t: &Theme,
 ) -> Div {
-    let head = keyboard(
+    let open = head.open;
+    let warn = head.warn;
+    let trigger = keyboard(
         div()
-            .id(id)
+            .id(head.id)
             .flex()
             .items_center()
             .justify_between()
@@ -28,10 +37,19 @@ fn fold(
             .px(px(14.))
             .cursor_pointer()
             .child(
-                ui::text(14., FontWeight::MEDIUM, ink::FULL)
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .min_w_0()
-                    .truncate()
-                    .child(label),
+                    .flex_1()
+                    .child(
+                        ui::text(14., FontWeight::MEDIUM, ink::FULL)
+                            .min_w_0()
+                            .truncate()
+                            .child(head.label),
+                    )
+                    .children(head.badge),
             )
             .child(
                 ui::icon("arrow-down-01", 16., white(ink::NOTE)).with_transformation(
@@ -51,9 +69,17 @@ fn fold(
         .overflow_hidden()
         .rounded(px(radius::ROW))
         .border_1()
-        .border_color(white(ui::edge::REST))
-        .bg(white(if open { fill::ACTIVE } else { 0.06 }))
-        .child(head)
+        .border_color(if warn {
+            ui::warn().opacity(0.65)
+        } else {
+            white(ui::edge::REST)
+        })
+        .bg(if warn {
+            ui::danger().opacity(if open { 0.16 } else { 0.10 })
+        } else {
+            white(if open { fill::ACTIVE } else { 0.06 })
+        })
+        .child(trigger)
         .when(open, |d| {
             d.child(
                 div()
@@ -62,6 +88,36 @@ fn fold(
                     .child(list.bg(gpui::transparent_black())),
             )
         })
+}
+
+/// A selectable choice's title with an optional status badge above a tabular-figures subtitle.
+fn version_choice_text(title: String, badge: Option<Div>, note: String) -> Div {
+    if badge.is_none() {
+        return choice_text(title, note);
+    }
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .gap(px(2.))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    ui::text(14., FontWeight::MEDIUM, ink::FULL)
+                        .truncate()
+                        .child(title),
+                )
+                .children(badge),
+        )
+        .children((!note.is_empty()).then(|| {
+            ui::tabular(ui::text(12.5, FontWeight::NORMAL, ink::QUIET))
+                .truncate()
+                .child(note)
+        }))
 }
 
 impl Launcher {
@@ -147,10 +203,15 @@ impl Launcher {
             ),
             None => self.version_label(tag),
         };
-        let row = |id: String, on: bool, title: String, note: String, pick: Option<String>| {
+        let row = |id: String,
+                   on: bool,
+                   title: String,
+                   badge: Option<Div>,
+                   note: String,
+                   pick: Option<String>| {
             list_choice(id, on, &t)
                 .py(px(10.))
-                .child(choice_text(title, note).flex_1())
+                .child(version_choice_text(title, badge, note).flex_1())
                 .child(tick(on, soft))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     if let Some(d) = &mut this.instances.dialog {
@@ -161,7 +222,10 @@ impl Launcher {
                     cx.notify();
                 }))
         };
-        // The Minecraft version, when the list names them: the current one and each earlier one.
+        // The Minecraft version, when the list names them: the current one, plus earlier ones when
+        // opted in (or the instance's own already-pinned earlier version when off, so the player
+        // can always see it and switch back to Current).
+        let show_outdated = self.settings.show_outdated_versions;
         let minecraft = groups.as_ref().map(|g| {
             let chosen = earlier
                 .as_ref()
@@ -170,10 +234,21 @@ impl Launcher {
                 format!("instance-minecraft-{}", g.current.minecraft),
                 earlier.is_none(),
                 trf("Minecraft {version}", &[("version", &g.current.minecraft)]),
-                tr("Latest").to_string(),
+                Some(glass_versions::current_supported_badge()),
+                format!(
+                    "{} · {}",
+                    tr("Latest"),
+                    glass_versions::build_count_label(g.current.builds.len()),
+                ),
                 None,
             )];
-            for group in &g.earlier {
+            let visible_earlier = horizon_launcher::version_groups::visible_earlier_for_instance(
+                g,
+                show_outdated,
+                earlier.as_ref().map(|e| e.minecraft.as_str()),
+            );
+            let hidden_in_picker = !show_outdated && visible_earlier.len() < g.earlier.len();
+            for group in visible_earlier {
                 let newest = &releases[group.builds[0]];
                 rows.push(row(
                     format!("instance-minecraft-{}", group.minecraft),
@@ -181,18 +256,43 @@ impl Launcher {
                         .as_ref()
                         .is_some_and(|e| e.minecraft == group.minecraft),
                     trf("Minecraft {version}", &[("version", &group.minecraft)]),
-                    trf(
-                        "Last updated {date}",
-                        &[("date", &glass_versions::published(&newest.date, ""))],
+                    Some(glass_versions::outdated_unsupported_badge()),
+                    format!(
+                        "{} · {}",
+                        trf(
+                            "Last updated {date}",
+                            &[("date", &glass_versions::published(&newest.date, ""))],
+                        ),
+                        glass_versions::build_count_label(group.builds.len()),
                     ),
                     Some(newest.tag.clone()),
                 ));
             }
+            let list = list_box("instance-minecraft-list", 260.)
+                .children(rows)
+                .when(hidden_in_picker, |d| {
+                    d.child(
+                        ui::text(12., FontWeight::NORMAL, ink::QUIET)
+                            .px(px(14.))
+                            .py(px(8.))
+                            .child(tr(
+                                "Older Minecraft versions are hidden by default (Settings).",
+                            )),
+                    )
+                });
             fold(
-                "instance-minecraft-menu",
-                trf("Minecraft {version}", &[("version", &chosen)]),
-                minecraft_open,
-                list_box("instance-minecraft-list", 260.).children(rows),
+                FoldHead {
+                    id: "instance-minecraft-menu",
+                    label: trf("Minecraft {version}", &[("version", &chosen)]),
+                    badge: Some(if earlier.is_some() {
+                        glass_versions::outdated_unsupported_badge()
+                    } else {
+                        glass_versions::current_supported_badge()
+                    }),
+                    open: minecraft_open,
+                    warn: earlier.is_some(),
+                },
+                list,
                 cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.minecraft_menu = !this.minecraft_menu;
                     this.version_menu = false;
@@ -201,6 +301,9 @@ impl Launcher {
                 &t,
             )
         });
+        let outdated_callout = earlier
+            .as_ref()
+            .map(|group| glass_versions::outdated_banner(&group.minecraft));
         let this = cx.entity().downgrade();
         let segs = ui::segments(
             "instance-channel",
@@ -242,6 +345,7 @@ impl Launcher {
                 "horizon-version-latest".into(),
                 pin.is_none(),
                 tr("Latest").to_string(),
+                None,
                 details,
                 None,
             ));
@@ -251,6 +355,7 @@ impl Launcher {
                 format!("horizon-version-{tag}"),
                 pin.as_ref() == Some(tag),
                 name(tag),
+                earlier.is_some().then(glass_versions::outdated_tag),
                 horizon_launcher::nightly::commit_of(tag)
                     .unwrap_or_default()
                     .to_string(),
@@ -271,6 +376,7 @@ impl Launcher {
                     format!("horizon-version-{tag}"),
                     pin.as_ref() == Some(tag),
                     self.version_label(tag),
+                    None,
                     String::new(),
                     Some(tag.clone()),
                 ));
@@ -289,9 +395,13 @@ impl Launcher {
             );
         }
         let engine = fold(
-            "horizon-version-menu",
-            trf("Engine version: {label}", &[("label", &shown)]),
-            open,
+            FoldHead {
+                id: "horizon-version-menu",
+                label: trf("Engine version: {label}", &[("label", &shown)]),
+                badge: earlier.is_some().then(glass_versions::outdated_tag),
+                open,
+                warn: earlier.is_some(),
+            },
             list,
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.version_menu = !this.version_menu;
@@ -305,6 +415,7 @@ impl Launcher {
             .flex_col()
             .gap(px(8.))
             .children(minecraft.map(|m| div().mb(px(6.)).child(m)))
+            .children(outdated_callout.map(|callout| div().mb(px(6.)).child(callout)))
             .when(earlier.is_none(), |d| {
                 d.child(div().flex().child(segs)).child(note)
             })

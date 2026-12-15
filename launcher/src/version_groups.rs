@@ -1,7 +1,7 @@
 //! The Versions page's Minecraft versions (#23669): Horizon's builds grouped by the Minecraft version each
-//! plays, as the signed releases list names it ([`horizon_release_sign::dist::Tag::minecraft`]). The current
-//! Nightly's version is listed in full; each earlier version offers only its newest build, the one the
-//! list keeps for it. Builds no one names a version for stay listed after them, as they were.
+//! plays, as the signed releases list names it ([`horizon_release_sign::dist::Tag::minecraft`]). Every
+//! Minecraft version group keeps all of its builds, newest first; earlier versions are marked outdated
+//! and unsupported. Builds no one names a version for stay listed after them, as they were.
 
 use crate::backend::Release;
 use std::path::Path;
@@ -30,7 +30,7 @@ pub struct Group {
 pub struct Groups {
     /// The current Nightly's Minecraft version: every build of it.
     pub current: Group,
-    /// Each earlier Minecraft version, newest first. The page offers each one's newest build.
+    /// Each earlier Minecraft version, newest first, with every build of it.
     pub earlier: Vec<Group>,
     /// Builds whose Minecraft version isn't known, newest first.
     pub unknown: Vec<usize>,
@@ -71,6 +71,95 @@ pub fn groups(releases: &[Release]) -> Option<Groups> {
         earlier: found,
         unknown,
     })
+}
+
+/// The validated Minecraft version `tag` plays according to `releases`, if known.
+pub fn minecraft_of<'a>(releases: &'a [Release], tag: &str) -> Option<&'a str> {
+    releases
+        .iter()
+        .find(|r| r.tag == tag)
+        .and_then(|r| r.minecraft.as_deref())
+        .and_then(name)
+}
+
+/// The Minecraft version `tag` plays when it belongs to an earlier (outdated/unsupported) Minecraft
+/// version group; None when `releases` names no versions, `tag` has no known version, or `tag` is on
+/// the current Minecraft version.
+pub fn outdated_minecraft<'a>(releases: &'a [Release], tag: &str) -> Option<&'a str> {
+    let grouped = groups(releases)?;
+    let version = minecraft_of(releases, tag)?;
+    (version != grouped.current.minecraft).then_some(version)
+}
+
+/// Whether `tag` plays an earlier (outdated/unsupported) Minecraft version.
+pub fn is_outdated_minecraft(releases: &[Release], tag: &str) -> bool {
+    outdated_minecraft(releases, tag).is_some()
+}
+
+/// Filters `groups` for the Versions page according to `show_outdated`.
+///
+/// When `show_outdated` is `true`, every earlier Minecraft version group and all of its builds are
+/// kept. When `show_outdated` is `false`, earlier groups keep only builds where `keep_build(index)`
+/// returns `true` (such as builds already installed on disk, installing, or removing), dropping
+/// earlier groups with no kept builds.
+///
+/// Returns the filtered groups and whether any earlier Minecraft version builds were hidden.
+pub fn filter_for_versions(
+    groups: Groups,
+    show_outdated: bool,
+    mut keep_build: impl FnMut(usize) -> bool,
+) -> (Groups, bool) {
+    if show_outdated {
+        return (groups, false);
+    }
+    let mut any_hidden = false;
+    let mut earlier = Vec::new();
+    for group in groups.earlier {
+        let total = group.builds.len();
+        let kept: Vec<usize> = group
+            .builds
+            .into_iter()
+            .filter(|&i| keep_build(i))
+            .collect();
+        if kept.len() < total {
+            any_hidden = true;
+        }
+        if !kept.is_empty() {
+            earlier.push(Group {
+                minecraft: group.minecraft,
+                builds: kept,
+            });
+        }
+    }
+    (
+        Groups {
+            current: groups.current,
+            earlier,
+            unknown: groups.unknown,
+        },
+        any_hidden,
+    )
+}
+
+/// Earlier Minecraft version groups offered in Instance Settings.
+///
+/// When `show_outdated` is `true`, every earlier group is offered. When `show_outdated` is `false`,
+/// only the earlier group matching `pinned_minecraft` (when the instance is already pinned to an
+/// older Minecraft version) is offered so the player can always see it and switch back to Current.
+pub fn visible_earlier_for_instance<'a>(
+    groups: &'a Groups,
+    show_outdated: bool,
+    pinned_minecraft: Option<&str>,
+) -> Vec<&'a Group> {
+    if show_outdated {
+        groups.earlier.iter().collect()
+    } else {
+        groups
+            .earlier
+            .iter()
+            .filter(|g| pinned_minecraft.is_some_and(|mc| g.minecraft == mc))
+            .collect()
+    }
 }
 
 /// The Minecraft version an installed build plays, from its own `research-lock.json`; None when it has
@@ -201,5 +290,122 @@ mod tests {
         // Installed, but with no lock file: still not known.
         assert_eq!(list[2].minecraft, None);
         assert_eq!(list[0].minecraft.as_deref(), Some("26.4"));
+    }
+
+    #[test]
+    fn outdated_minecraft_identifies_only_earlier_minecraft_versions() {
+        let list = [
+            build("nightly-2027-01-03-ccccccc", Some("26.4"), true),
+            build("nightly-2027-01-02-bbbbbbb", Some("26.4"), false),
+            build("nightly-2026-12-13-aaaaaaa", Some("26.3"), false),
+            build("nightly-2026-12-06-9999999", Some("26.3"), false),
+            build("nightly-2026-11-22-8888888", Some("26.2"), false),
+            build("nightly-2026-11-01-7777777", None, false),
+        ];
+        assert_eq!(
+            outdated_minecraft(&list, "nightly-2027-01-03-ccccccc"),
+            None
+        );
+        assert_eq!(
+            outdated_minecraft(&list, "nightly-2027-01-02-bbbbbbb"),
+            None
+        );
+        assert!(!is_outdated_minecraft(&list, "nightly-2027-01-02-bbbbbbb"));
+        assert_eq!(
+            outdated_minecraft(&list, "nightly-2026-12-13-aaaaaaa"),
+            Some("26.3")
+        );
+        assert_eq!(
+            outdated_minecraft(&list, "nightly-2026-12-06-9999999"),
+            Some("26.3")
+        );
+        assert!(is_outdated_minecraft(&list, "nightly-2026-12-06-9999999"));
+        assert_eq!(
+            outdated_minecraft(&list, "nightly-2026-11-22-8888888"),
+            Some("26.2")
+        );
+        assert_eq!(
+            outdated_minecraft(&list, "nightly-2026-11-01-7777777"),
+            None
+        );
+        assert_eq!(outdated_minecraft(&list, "missing"), None);
+    }
+
+    #[test]
+    fn filter_for_versions_hides_uninstalled_outdated_versions_by_default_and_shows_all_when_opted_in(
+    ) {
+        let list = [
+            build("nightly-2027-01-03-ccccccc", Some("26.4"), true),
+            build("nightly-2027-01-02-bbbbbbb", Some("26.4"), false),
+            build("nightly-2026-12-13-aaaaaaa", Some("26.3"), false),
+            build("nightly-2026-12-06-9999999", Some("26.3"), false),
+            build("nightly-2026-11-22-8888888", Some("26.2"), false),
+            build("nightly-2026-11-01-7777777", None, false),
+        ];
+        let base = groups(&list).unwrap();
+
+        // Off with nothing older installed: only current + unknown remain, and hidden = true.
+        let (filtered, hidden) = filter_for_versions(base.clone(), false, |_| false);
+        assert!(hidden);
+        assert_eq!(filtered.current.minecraft, "26.4");
+        assert_eq!(filtered.current.builds, vec![0, 1]);
+        assert!(filtered.earlier.is_empty());
+        assert_eq!(filtered.unknown, vec![5]);
+
+        // Off with one older 26.3 build installed: keeps that installed build only; hides 26.2
+        // and the uninstalled 26.3 build.
+        let (filtered, hidden) = filter_for_versions(base.clone(), false, |i| i == 3);
+        assert!(hidden);
+        assert_eq!(filtered.current.builds, vec![0, 1]);
+        assert_eq!(
+            filtered.earlier,
+            vec![Group {
+                minecraft: "26.3".into(),
+                builds: vec![3],
+            }]
+        );
+
+        // Opted in: keeps every earlier group and all of its builds; hidden = false.
+        let (shown, hidden) = filter_for_versions(base, true, |_| false);
+        assert!(!hidden);
+        assert_eq!(shown.current.builds, vec![0, 1]);
+        assert_eq!(
+            shown.earlier,
+            vec![
+                Group {
+                    minecraft: "26.3".into(),
+                    builds: vec![2, 3],
+                },
+                Group {
+                    minecraft: "26.2".into(),
+                    builds: vec![4],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn visible_earlier_for_instance_respects_opt_in_and_keeps_pinned_older_version() {
+        let list = [
+            build("nightly-2027-01-03-ccccccc", Some("26.4"), true),
+            build("nightly-2026-12-13-aaaaaaa", Some("26.3"), false),
+            build("nightly-2026-11-22-8888888", Some("26.2"), false),
+        ];
+        let grouped = groups(&list).unwrap();
+
+        // Default off, instance on current: no earlier MC versions offered.
+        assert!(visible_earlier_for_instance(&grouped, false, None).is_empty());
+
+        // Default off, instance pinned to 26.3: keeps 26.3 visible, hides 26.2.
+        let pinned = visible_earlier_for_instance(&grouped, false, Some("26.3"));
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(pinned[0].minecraft, "26.3");
+
+        // Opted in: offers every earlier MC version.
+        let all = visible_earlier_for_instance(&grouped, true, None);
+        assert_eq!(
+            all.iter().map(|g| g.minecraft.as_str()).collect::<Vec<_>>(),
+            vec!["26.3", "26.2"]
+        );
     }
 }

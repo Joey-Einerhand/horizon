@@ -984,44 +984,108 @@ impl Launcher {
         )
     }
 
-    /// A Horizon instance's Minecraft version and whether its build is the newest: "26.4 · Latest",
-    /// or "26.3 · Dec 6" with the day its build came out. None when the list names no version for it.
-    fn minecraft_label(&self, instance: &horizon_launcher::instances::Instance) -> Option<String> {
+    /// A Horizon instance's Minecraft version label (`"26.4 · Latest"` or `"26.3 · Dec 13"`) and,
+    /// when it plays an earlier/outdated Minecraft version, that Minecraft version string.
+    fn minecraft_chip(
+        &self,
+        instance: &horizon_launcher::instances::Instance,
+    ) -> Option<(String, Option<String>)> {
         if instance.java.is_some() {
             return None;
         }
         let Load::Ready(releases) = &self.releases else {
             return None;
         };
-        let tag = self.version_of(instance)?;
-        let build = releases.iter().find(|r| &r.tag == tag)?;
+        let newest = releases
+            .iter()
+            .find(|r| r.nightly.is_some() && !r.prerelease);
+        let tag = instance
+            .version
+            .as_deref()
+            .or_else(|| self.version_of(instance).map(String::as_str))
+            .or_else(|| newest.map(|r| r.tag.as_str()))?;
+        let build = releases.iter().find(|r| r.tag == tag)?;
         let minecraft = build
             .minecraft
             .as_deref()
             .and_then(horizon_launcher::version_groups::name)?;
-        let newest = releases
-            .iter()
-            .find(|r| r.nightly.is_some() && !r.prerelease);
         let when = match newest.is_some_and(|n| n.tag == build.tag) {
             true => tr("Latest").to_string(),
             false => glass_versions::published(&build.date, ""),
         };
-        Some(format!("{minecraft} · {when}"))
+        let outdated = horizon_launcher::version_groups::outdated_minecraft(releases, &build.tag)
+            .map(str::to_owned);
+        Some((format!("{minecraft} · {when}"), outdated))
     }
 
     /// What the instance plays, beside Play: "26.4 · Latest", "26.3 · Dec 6" (the Minecraft version
     /// and, unless it is the newest build, the day its build came out), else "Latest version",
-    /// "Nov 11 update" or "26.3 · Fabric 0.17". Its versions are in instance settings, which a click
-    /// opens on Installation.
+    /// "Nov 11 update" or "26.3 · Fabric 0.17". When pinned to an outdated Minecraft version, styles
+    /// the button with a clear warning accent and an `Outdated` badge so players never forget.
     fn version_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let instance = self.selected_instance()?.clone();
-        let label = self
-            .minecraft_label(&instance)
-            .unwrap_or_else(|| self.sheet_version(&instance));
-        // Picking the Minecraft version matters now (#23669): an accent edge with a soft glow, and
-        // Play's sheen under the pointer, so it reads as the next thing to look at after Play.
-        let accent = ui::color(self.look.accent);
-        Some(
+        let (label, outdated_mc) = match self.minecraft_chip(&instance) {
+            Some((label, outdated)) => (label, outdated),
+            None => (self.sheet_version(&instance), None),
+        };
+        let button = if let Some(mc_ver) = outdated_mc {
+            let id = SharedString::from("home-version");
+            let warn = ui::warn();
+            let danger = ui::danger();
+            track_hover(
+                div()
+                    .id(id.clone())
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(9.))
+                    .h(px(TALL))
+                    .pl(px(14.))
+                    .pr(px(14.))
+                    .rounded(px(radius::CONTROL))
+                    .overflow_hidden()
+                    .bg(danger.opacity(0.20))
+                    .border_1()
+                    .border_color(warn.opacity(0.85))
+                    .cursor_pointer()
+                    .font_family(horizon_theme::glass::FONT)
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(white(ink::FULL))
+                    .active(|s| s.bg(danger.opacity(0.30)))
+                    .shadow(ui::glows(vec![
+                        gpui::BoxShadow {
+                            color: warn.opacity(0.22),
+                            offset: gpui::point(px(0.), px(1.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(0.),
+                            inset: true,
+                        },
+                        gpui::BoxShadow {
+                            color: warn.opacity(0.42),
+                            offset: gpui::point(px(0.), px(4.)),
+                            blur_radius: px(18.),
+                            spread_radius: px(-6.),
+                            inset: false,
+                        },
+                    ]))
+                    .child(ui::hover_edge(&id, radius::CONTROL, 0.06, true))
+                    .child(ui::sheen(&id))
+                    .child(ui::icon("information-circle", 18., warn).relative())
+                    .child(div().relative().child(label))
+                    .child(div().relative().child(glass_versions::outdated_tag()))
+                    .tooltip(ui::tip(trf(
+                        "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.",
+                        &[("version", &mc_ver)],
+                    ))),
+                id,
+            )
+        } else {
+            // Picking the Minecraft version matters now (#23669): an accent edge with a soft glow,
+            // and Play's sheen under the pointer, so it reads as the next thing to look at after Play.
+            let accent = ui::color(self.look.accent);
             hero_button("home-version", "package-01", label.into())
                 .h(px(TALL))
                 .overflow_hidden()
@@ -1044,10 +1108,12 @@ impl Launcher {
                 ]))
                 .child(ui::sheen(&SharedString::from("home-version")))
                 .tooltip(ui::tip(tr("Change the version in instance settings")))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::Installation);
-                    cx.notify();
-                })),
+        };
+        Some(
+            button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::Installation);
+                cx.notify();
+            })),
         )
     }
 

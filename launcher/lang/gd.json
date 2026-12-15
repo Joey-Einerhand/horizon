@@ -399,6 +399,7 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Cha b' urrainn dha Horizon a' phacaid ghoireasan seo a chleachdadh fhathast; their am mion-fhiosrachadh teignigeach carson.",
   "Horizon crashed": "Thuislich Horizon",
   "Horizon has not worked out what this mod needs yet.": "Chan eil Horizon air obrachadh a-mach fhathast dè a dh'fheumas am mod seo.",
+  "Horizon is built in the open. Sponsors fund the next release.": "Tha Horizon air a thogail anns an fhosgladh. Bidh luchd-urrais a’ maoineachadh an ath fhoillseachadh.",
   "Horizon mods": "Horizon mòdan",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Feumaidh Horizon cunntas Microsoft leis a bheil Minecraft: Java Edition, mar lannsaichean eile.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Feumaidh Horizon cunntas Microsoft leis a bheil Minecraft: Java Edition, mar lannsaichean eile. Bidh e cuideachd a’ cluich frithealaichean air-loidhne le d’ ainm agus do chraiceann.",
@@ -971,6 +972,7 @@
   "Stopped": "Sguir",
   "Stopping": "A' stad",
   "Storage": "Stòradh",
+  "Support the work below": "Thoir taic don obair gu h-ìosal",
   "Survival": "Mairidh",
   "System": "Siostam",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "Tha an siostam a' leantainn cànan a' choimpiutair agad: {language} an seo. Tha sreang nach deach eadar-theangachadh fhathast a’ nochdadh sa Bheurla.",
@@ -1370,6 +1372,5 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Worlds from a newer version may not open correctly here.": "Worlds from a newer version may not open correctly here.",
   "Engine version: {label}": "Engine version: {label}"
 }

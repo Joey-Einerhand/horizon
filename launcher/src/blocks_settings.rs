@@ -21,6 +21,16 @@ impl Launcher {
                 cx.notify();
             },
         ));
+        let show_outdated = switch(
+            "show-outdated-versions",
+            self.settings.show_outdated_versions,
+            &t,
+        )
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.settings.show_outdated_versions = !this.settings.show_outdated_versions;
+            this.save_settings();
+            cx.notify();
+        }));
         // Linux: the launcher's entry in the applications menu (`horizon_launcher::desktop`).
         let menu_entry = switch("desktop-entry", self.settings.desktop_entry(), &t).on_click(
             cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -173,6 +183,7 @@ impl Launcher {
                 glass_settings::Built {
                     install: toggle,
                     prune,
+                    show_outdated,
                     menu_entry,
                     horizon,
                     horizon_action,
@@ -235,6 +246,19 @@ impl Launcher {
                                 .into_any_element(),
                         ),
                         Some(prune.into_any_element()),
+                        &t,
+                    ))
+                    .child(index_row(
+                        n + 3,
+                        tr("Show outdated Minecraft versions"),
+                        Some(
+                            div()
+                                .child(tr(
+                                    "Show older Minecraft versions in Versions and Instance Settings. Older versions are unsupported and do not receive security or bug fixes.",
+                                ))
+                                .into_any_element(),
+                        ),
+                        Some(show_outdated.into_any_element()),
                         &t,
                     ))
                     .child(group("Launcher", "monitor"))

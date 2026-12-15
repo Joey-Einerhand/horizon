@@ -56,6 +56,8 @@ const INDEX: [&[&str]; 10] = [
     &[
         "Install new versions automatically",
         "Delete old versions automatically",
+        "Show outdated Minecraft versions",
+        "Outdated",
         "Check now",
         "Nightly",
     ],
@@ -104,6 +106,7 @@ fn search(query: &str) -> Vec<(usize, Option<&'static str>)> {
 pub(super) struct Built {
     pub install: Stateful<Div>,
     pub prune: Stateful<Div>,
+    pub show_outdated: Stateful<Div>,
     pub menu_entry: Stateful<Div>,
     pub horizon: String,
     pub horizon_action: Option<AnyElement>,
@@ -639,6 +642,19 @@ impl Launcher {
                         .into_any_element(),
                 ),
                 Some(b.prune.into_any_element()),
+                &t,
+            ))
+            .child(index_row(
+                0,
+                tr("Show outdated Minecraft versions"),
+                Some(
+                    div()
+                        .child(tr(
+                            "Show older Minecraft versions in Versions and Instance Settings. Older versions are unsupported and do not receive security or bug fixes.",
+                        ))
+                        .into_any_element(),
+                ),
+                Some(b.show_outdated.into_any_element()),
                 &t,
             ));
         // No light or dark to pick: each theme is one look.
