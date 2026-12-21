@@ -4248,6 +4248,16 @@ impl Streaming {
     pub fn commanded(&self) -> &HashSet<(i32, i32)> {
         &self.commanded
     }
+    /// Whether `/forceload` holds chunk (`x`, `z`), named at any alias: `commanded` is kept by
+    /// stored chunk.
+    pub fn is_commanded(&self, x: i32, z: i32) -> bool {
+        self.commanded.contains(&self.stored(x, z))
+    }
+    /// Whether a mod's ticket holds chunk (`x`, `z`): on an aliased level a ticket placed at any
+    /// alias of its stored chunk.
+    pub fn mod_holds(&self, x: i32, z: i32) -> bool {
+        mod_holds_at(&self.mod_tickets, &self.alias, x, z)
+    }
     /// The chunk tickets of mods.
     pub fn mod_tickets(&self) -> &ModTickets {
         &self.mod_tickets
@@ -4286,12 +4296,15 @@ impl Streaming {
         changed
     }
     /// Bring `forced` in line with who holds `chunk`: true when it just
-    /// became forced. The one writer of `forced`.
+    /// became forced. The one writer of `forced`, which is kept by stored chunk, as `commanded`
+    /// is: a mod's ticket may be placed at any alias of the chunk it holds.
     fn settle(&mut self, chunk: (i32, i32)) -> bool {
-        if self.commanded.contains(&chunk) || self.mod_tickets.holds(chunk) {
-            self.forced.insert(chunk)
+        let key = self.stored(chunk.0, chunk.1);
+        let held = self.commanded.contains(&key) || self.mod_holds(key.0, key.1);
+        if held {
+            self.forced.insert(key)
         } else {
-            self.forced.remove(&chunk);
+            self.forced.remove(&key);
             false
         }
     }
@@ -4483,6 +4496,16 @@ const FORCED_TERRAIN_RING: i32 = 4;
 /// How far past the stored chunks an aliased level's areas reach (`Ranges::images`): the widest
 /// view distance with the generation margins and rings past it.
 const IMAGE_REACH: i32 = 48;
+
+/// Whether one of `tickets` holds chunk (`x`, `z`): with an alias, a ticket placed at any alias
+/// of the same stored chunk does.
+fn mod_holds_at(tickets: &ModTickets, alias: &LevelAlias, x: i32, z: i32) -> bool {
+    if !alias.is_some() {
+        return tickets.holds((x, z));
+    }
+    let key = alias.chunk(x, z);
+    tickets.chunks().any(|(cx, cz)| alias.chunk(cx, cz) == key)
+}
 /// No alias, for the ranges of a level without one.
 #[cfg(test)]
 static NO_ALIAS: LevelAlias = LevelAlias::NONE;
@@ -8267,6 +8290,31 @@ mod tests {
         assert!(ranges(&circle).in_range(0, 873, 0));
     }
 
+    /// A mod's ticket placed at a far alias holds its stored chunk and every alias of it: on a
+    /// 64-chunk X repeat a ticket at chunk 10265 holds stored chunk 25, and 89 and -39 with it.
+    #[test]
+    fn a_mod_ticket_at_a_far_alias_holds_its_stored_chunk() {
+        let alias = LevelAlias::new(Some(Arc::new(horizon_core::chunk_alias::RepeatX(64))));
+        let mut tickets = ModTickets::default();
+        let ticket = ModTicket {
+            controller: 0,
+            owner: crate::mod_chunk_tickets::TicketOwner::Entity(1),
+            chunk: (10265, 0),
+            natural_spawning: false,
+        };
+        assert!(tickets.insert(ticket.clone()));
+        for x in [25, 89, -39, 10265] {
+            assert!(mod_holds_at(&tickets, &alias, x, 0), "{x}");
+        }
+        assert!(!mod_holds_at(&tickets, &alias, 26, 0));
+        assert!(!mod_holds_at(&tickets, &alias, 25, 1));
+        // Without the alias only the chunk it was placed at.
+        assert!(mod_holds_at(&tickets, &NO_ALIAS, 10265, 0));
+        assert!(!mod_holds_at(&tickets, &NO_ALIAS, 25, 0));
+        assert!(tickets.remove(&ticket));
+        assert!(!mod_holds_at(&tickets, &alias, 25, 0));
+    }
+
     #[test]
     fn an_area_beside_an_aliased_edge_keeps_the_chunks_across_it() {
         let alias = LevelAlias::new(Some(Arc::new(horizon_core::chunk_alias::RepeatX(64))));
@@ -8862,6 +8910,7 @@ mod reload_tests {
             cover: None,
             forced_cover: None,
             band: None,
+            alias: &NO_ALIAS,
         };
         assert_eq!(ranges.priority(4, 0), 0);
         assert_eq!(ranges.priority(1, 0), 9);
@@ -8876,6 +8925,7 @@ mod reload_tests {
             cover: Some(&cover),
             forced_cover: None,
             band: None,
+            alias: &NO_ALIAS,
         };
         assert_eq!(covered_ranges.priority(4, 0), 0);
         assert_eq!(covered_ranges.priority(20, 0), 0);

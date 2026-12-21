@@ -2046,8 +2046,10 @@ impl Game<'_> {
         }
         let dim = dimension_id(self.dim.id());
         let mut owners = HashMap::new();
+        let chunks = &self.world.chunks;
         let mut add = |id, at| {
-            let key = chunk_of(at);
+            // Saved under its stored chunk, as the entity itself is.
+            let key = chunks.canonical(chunk_of(at));
             if keys.contains(&key) {
                 owners.insert(id, key);
             }
