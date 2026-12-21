@@ -366,7 +366,7 @@ impl Game<'_> {
         if self.world.block_entities.is_asleep(&pos)
             || !self.world.block_entities.is_live(slot)
             || !self.block_ticking_at(pos.0, pos.2)
-            || !self.border.contains(f64::from(pos.0), f64::from(pos.2))
+            || !self.border_holds(&self.alias_viewers(), pos.0, pos.2)
             || !self.launches(pos)
             || (self.native_authoritative()
                 && crate::game::code_block_owners::suppressed(
@@ -483,7 +483,7 @@ impl Game<'_> {
             // Ticks before this one can remove it (`TickingBlockEntity.isRemoved`).
             if this.world.block_entities.is_asleep(&pos)
                 || !this.world.block_entities.is_live(ticker)
-                || !this.border.contains(f64::from(pos.0), f64::from(pos.2))
+                || !this.border_holds(&viewers, pos.0, pos.2)
             {
                 continue;
             }
@@ -640,14 +640,14 @@ impl Game<'_> {
         let mut pushes = Vec::new();
         let mut gone = Vec::new();
         let positions: Vec<[i32; 3]> = self.be_anims.shulkers.keys().copied().collect();
+        let viewers = self.alias_viewers();
         for pos in positions {
             let state = self.world.block(pos[0], pos[1], pos[2]);
             let Some(Ticker::Shulker { facing }) = self.be_anims.ticker(state.0) else {
                 gone.push(pos);
                 continue;
             };
-            if !ticking(pos[0], pos[2])
-                || !self.border.contains(f64::from(pos[0]), f64::from(pos[2]))
+            if !ticking(pos[0], pos[2]) || !self.border_holds(&viewers, pos[0], pos[2])
             {
                 continue;
             }

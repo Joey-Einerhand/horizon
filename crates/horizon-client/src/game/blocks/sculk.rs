@@ -1916,7 +1916,8 @@ impl Game<'_> {
                 (at[1] - 0.2).floor() as i32,
                 at[2].floor() as i32,
             );
-            if !self.sculk.index.contains(&key) {
+            // The listener index is kept by stored position; `key` is where the entity stands.
+            if !self.sculk.index.contains(&self.world.block_entities.stored(key)) {
                 continue;
             }
             let state = self.world.block(key.0, key.1, key.2);
@@ -2369,9 +2370,13 @@ impl Game<'_> {
         // order they were visited in: chunk x, chunk z, section y, then the
         // order they registered in. The first one takes the experience.
         let source = block_of(at);
+        let alias = self.world.chunks.alias().clone();
         let mut candidates: Vec<(f64, (i32, i32, i32), usize, (i32, i32, i32))> = Vec::new();
         for (order, key) in self.sculk.index.iter().copied().enumerate() {
-            if dist_sqr(source, key) > 64 {
+            // The catalyst at its alias nearest the death: the index keeps stored positions.
+            let (nx, nz) = alias.nearest_block(key.0, key.2, &[[at[0], at[2]]]);
+            let near = (nx, key.1, nz);
+            if dist_sqr(source, near) > 64 {
                 continue;
             }
             let is_catalyst = matches!(
@@ -2379,9 +2384,9 @@ impl Game<'_> {
                 Some(BlockEntity::Sculk(e)) if e.kind == SculkKind::Catalyst
             );
             if is_catalyst {
-                let c = center(key);
+                let c = center(near);
                 let d = (at[0] - c[0]).powi(2) + (at[1] - c[1]).powi(2) + (at[2] - c[2]).powi(2);
-                candidates.push((d, (key.0 >> 4, key.2 >> 4, key.1 >> 4), order, key));
+                candidates.push((d, (near.0 >> 4, near.2 >> 4, near.1 >> 4), order, key));
             }
         }
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));

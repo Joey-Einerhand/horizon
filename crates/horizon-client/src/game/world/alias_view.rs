@@ -27,6 +27,16 @@ impl Game<'_> {
         }
         at
     }
+    /// Whether the world border holds block column (`x`, `z`), a stored one, at its alias
+    /// nearest the nearest of `viewers` (`alias_viewers`): the border is in played coordinates.
+    pub(in crate::game) fn border_holds(&self, viewers: &[[f64; 2]], x: i32, z: i32) -> bool {
+        let (x, z) = if viewers.is_empty() {
+            (x, z)
+        } else {
+            self.world.chunks.alias().nearest_block(x, z, viewers)
+        };
+        self.border.contains(f64::from(x), f64::from(z))
+    }
     /// Block `pos` at its alias nearest the nearest of `viewers` (`alias_viewers`).
     pub(in crate::game) fn in_view(
         &self,
