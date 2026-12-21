@@ -713,7 +713,7 @@ impl MapData {
         }
         Tag::compound([
             ("data", Tag::compound(data)),
-            ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+            ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
         ])
     }
     fn from_nbt(tag: &Tag) -> Option<Self> {
@@ -1156,6 +1156,21 @@ impl Game<'_> {
         match &self.maps.pool {
             Some(pool) => pool.load(std::sync::atomic::Ordering::SeqCst) + 1,
             None => last + 1,
+        }
+    }
+    /// The shared atomic map-id counter when regions are active, ensuring `last_id` is loaded first.
+    pub(super) fn map_id_pool(&mut self) -> Option<std::sync::Arc<std::sync::atomic::AtomicI32>> {
+        let _ = self.loaded_last_id();
+        self.maps.pool.clone()
+    }
+    /// Registers map `data` under an `id` that was already atomically reserved from `self.maps.pool`.
+    pub(super) fn register_reserved_map(&mut self, id: i32, data: MapData) {
+        self.maps.data.insert(id, data);
+        self.maps.missing.remove(&id);
+        let last = self.maps.last_id.unwrap_or(-1).max(id);
+        self.maps.last_id = Some(last);
+        if let Some(pool) = &self.maps.pool {
+            pool.fetch_max(id, std::sync::atomic::Ordering::SeqCst);
         }
     }
     /// Lends the map id counter to region game `w`: the server owns the ids, so a map a region's player makes
@@ -1945,7 +1960,7 @@ impl Game<'_> {
         if let Some(last) = self.maps.last_id {
             let tag = Tag::compound([
                 ("data", Tag::compound([("map", Tag::Int(last))])),
-                ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+                ("DataVersion", Tag::Int(horizon_world::WORLD_DATA_VERSION)),
             ]);
             if let Err(e) = horizon_client::save::write_dat(
                 &self.world_root.join("data/minecraft/maps/last_id.dat"),
