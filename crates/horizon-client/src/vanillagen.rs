@@ -401,12 +401,15 @@ impl VanillaTerrain {
             }
         };
         let mut worker = generator.worker();
+        // As the level's generator: with a chunk alias each neighbour is its stored chunk, and
+        // the structures across an aliased edge are placed (`VanillaTerrain::decorate`).
+        let alias = self.alias();
+        worker.set_alias(alias.clone());
         let [cx, cz] = chunk;
         let mut ring = Vec::with_capacity(9);
         for dz in -1..=1 {
             for dx in -1..=1 {
-                let mut proto = worker
-                    .generate_proto(ChunkPos::new(cx + dx, cz + dz))
+                let mut proto = proto_at(&mut worker, &alias, (cx + dx, cz + dz))
                     .map_err(|e| ScratchError::Failed(e.to_string()))?;
                 // As generation does: the level's shape goes on the terrain before decoration
                 // reads it, and on the centre again over what decoration wrote.
@@ -417,6 +420,9 @@ impl VanillaTerrain {
             }
         }
         let mut ring: [_; 9] = ring.try_into().unwrap_or_else(|_| unreachable!());
+        if alias.is_some() {
+            place_across_edges(&mut worker, &mut ring, &alias);
+        }
         worker
             .decorate(&mut ring)
             .map_err(|e| ScratchError::Failed(e.to_string()))?;
@@ -1096,6 +1102,21 @@ impl VanillaTerrain {
     fn alias(&self) -> horizon_core::chunk_alias::LevelAlias {
         self.alias.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
+}
+
+/// Chunk `key`'s proto chunk as the level generates it: with a chunk alias, its stored chunk's,
+/// standing at `key` (a neighbour across an aliased edge is the stored chunk it names).
+fn proto_at(
+    worker: &mut GeneratorWorker,
+    alias: &horizon_core::chunk_alias::LevelAlias,
+    (x, z): (i32, i32),
+) -> Result<ProtoChunk, horizon_world::worldgen::generator::GeneratorError> {
+    let (sx, sz) = alias.chunk(x, z);
+    let mut chunk = worker.generate_proto(ChunkPos::new(sx, sz))?;
+    if (sx, sz) != (x, z) {
+        chunk.shift_chunks([x - sx, z - sz]);
+    }
+    Ok(chunk)
 }
 
 /// With a chunk alias only stored chunks own structure starts, so a chunk beside an aliased edge

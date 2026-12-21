@@ -1840,7 +1840,8 @@ pub fn beardifier(
 
 /// [`beardifier`] with the starts reaching aliases of this chunk too, each with the alias's
 /// offset in blocks: their pieces cross an aliased edge into it, so they are moved back by it and
-/// the terrain fits the pieces placed across the edge. Their terrain kernels are left out.
+/// the terrain fits the pieces placed across the edge. Their terrain kernels are collected at the
+/// chunk's alias and moved back by the same offset.
 pub fn beardifier_across(
     registry: &StructureRegistry,
     starts: &[Arc<StructureStart>],
@@ -1871,12 +1872,24 @@ pub fn beardifier_across(
     );
     for (start, shift) in all {
         let def = &registry.structures[start.structure];
-        if let Some(enhanced) = &def.enhanced_terrain
-            && shift == [0, 0]
-            && let Some(b) =
-                enhanced.collect(start, chunk, &mut kernel_pieces, &mut kernel_junctions)
-        {
-            include(b, &mut kernels);
+        if let Some(enhanced) = &def.enhanced_terrain {
+            // A start across the edge reaches this chunk at its alias, `shift` blocks away.
+            let at = ChunkPos::new(chunk.x + shift[0] / 16, chunk.z + shift[1] / 16);
+            let (first_piece, first_junction) = (kernel_pieces.len(), kernel_junctions.len());
+            if let Some(b) = enhanced.collect(start, at, &mut kernel_pieces, &mut kernel_junctions)
+            {
+                let back = |[x, y, z]: [i32; 3]| [x - shift[0], y, z - shift[1]];
+                for piece in &mut kernel_pieces[first_piece..] {
+                    piece.bounds = StructureBounds::new(
+                        back(piece.bounds.minimum()),
+                        back(piece.bounds.maximum()),
+                    )?;
+                }
+                for junction in &mut kernel_junctions[first_junction..] {
+                    junction.source = back(junction.source);
+                }
+                include(moved(b, shift), &mut kernels);
+            }
         }
         let adjustment = def.terrain;
         if adjustment == TerrainAdjustment::None && !start.has_piece_beardifier {
@@ -2054,7 +2067,7 @@ mod tests {
         };
         let mut registry = registry(&[("t:a", json!({"type": "minecraft:ocean_monument"}))], &[]);
         registry.structures[0].terrain = TerrainAdjustment::BeardThin;
-        let start_at = |x: i32, z: i32| {
+        let start_at = |registry: &StructureRegistry, x: i32, z: i32| {
             let piece = Piece::Pool(PoolPiece {
                 element: Arc::new(PoolElement::Feature {
                     feature: "t:f".into(),
@@ -2082,15 +2095,36 @@ mod tests {
             ))
         };
         let chunk = ChunkPos::new(0, 0);
-        let here = beardifier(&registry, &[start_at(4, 20)], chunk);
+        let here = beardifier(&registry, &[start_at(&registry, 4, 20)], chunk);
         assert!(here.is_some());
         // The same start a 64-chunk alias east and one 32 chunks south.
         for shift in [[1024, 0], [0, 512]] {
-            let across = [(vec![start_at(4 + shift[0], 20 + shift[1])], shift)];
+            let across = [(
+                vec![start_at(&registry, 4 + shift[0], 20 + shift[1])],
+                shift,
+            )];
             let moved = beardifier_across(&registry, &[], &across, chunk);
             assert_eq!(format!("{moved:?}"), format!("{here:?}"));
         }
         assert!(beardifier_across(&registry, &[], &[], chunk).is_none());
+        // With an enhanced terrain adaptation its kernel pieces and junctions come across too.
+        registry.structures[0].enhanced_terrain = Some(
+            super::super::enhanced_terrain::StructureAdaptation::decode(&json!({
+                "kernel_size": 24, "kernel_distance": 24, "top": "carve",
+                "bottom": "none", "rigid_junctions": true
+            }))
+            .unwrap(),
+        );
+        let here = beardifier(&registry, &[start_at(&registry, 4, 20)], chunk);
+        assert!(format!("{here:?}").contains("KernelPiece"), "{here:?}");
+        for shift in [[1024, 0], [0, 512]] {
+            let across = [(
+                vec![start_at(&registry, 4 + shift[0], 20 + shift[1])],
+                shift,
+            )];
+            let moved = beardifier_across(&registry, &[], &across, chunk);
+            assert_eq!(format!("{moved:?}"), format!("{here:?}"));
+        }
     }
 
     #[test]
