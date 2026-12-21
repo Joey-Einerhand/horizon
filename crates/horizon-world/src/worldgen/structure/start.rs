@@ -891,7 +891,6 @@ impl StructureRegistry {
     /// ChunkGeneratorStructureState.hasStructureChunkInRange: whether set
     /// `other` places a structure within `range` chunks of (`x`, `z`),
     /// checking its own exclusion zones when `zones` is true.
-    #[allow(clippy::too_many_arguments)]
     fn has_start_in_range(
         &self,
         other: &str,
@@ -1312,7 +1311,6 @@ pub fn create_starts(
 /// usual placement checks, weighted choices and generation fallback. Each newly generated start
 /// passes through `new_start` (a chunk shaper's trim) before it joins the list; saved starts
 /// never do, wherever they fall in the set order.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_starts_with_saved(
     registry: &StructureRegistry,
     resources: &StructureResources,
@@ -1504,7 +1502,6 @@ enum Generated {
     Start(StructureStart),
     Stub,
 }
-#[allow(clippy::too_many_arguments)]
 fn generate(
     registry: &StructureRegistry,
     resources: &StructureResources,
@@ -2146,7 +2143,6 @@ pub fn beardifier_across(
 }
 
 /// StructureStart.placeInChunk for pieces intersecting the chunk's writable box.
-#[allow(clippy::too_many_arguments)]
 pub fn place_in_chunk<W: FeatureWorld + PlacementContext, R: RandomSource + 'static>(
     start: &StructureStart,
     world: &mut W,
