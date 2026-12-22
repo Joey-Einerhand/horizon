@@ -1188,7 +1188,7 @@ fn place_across_edges(
         for chunk in region.iter_mut() {
             chunk.shift_chunks(shift);
         }
-        let own = region[4].replace_structure_starts(across);
+        let own = region[4].replace_structure_starts(across.clone());
         worker.set_structures_only(true);
         if let Err(e) = worker.decorate(region) {
             log::warn!("Horizon: placing the structures across an aliased edge failed: {e}");
@@ -1196,6 +1196,7 @@ fn place_across_edges(
         worker.set_structures_only(false);
         region[4].clear_decorated();
         region[4].replace_structure_starts(own);
+        region[4].add_across_references(across);
         for chunk in region.iter_mut() {
             chunk.shift_chunks([-shift[0], -shift[1]]);
         }

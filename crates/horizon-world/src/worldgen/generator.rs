@@ -233,6 +233,8 @@ pub struct ProtoChunk {
     /// The starts made in this chunk (STRUCTURE_STARTS), also those none of
     /// whose pieces reach it (a giant ruined portal next door).
     own_starts: Starts,
+    /// Starts across an aliased edge that reach this chunk ([`Self::add_across_references`]).
+    across_references: Vec<Arc<super::structure::start::StructureStart>>,
     /// Entities placed by structures (`ProtoChunk.addEntity`), as NBT with
     /// absolute `Pos`.
     pub entities: Vec<horizon_core::nbt::Compound>,
@@ -384,6 +386,7 @@ impl ProtoChunk {
     pub fn structures(&self) -> Vec<(&str, ChunkPos, [i32; 3], [i32; 3])> {
         self.structure_starts
             .iter()
+            .chain(&self.across_references)
             .map(|s| {
                 (
                     s.name.as_str(),
@@ -409,6 +412,22 @@ impl ProtoChunk {
     /// runs (the pass for the starts across an aliased edge).
     pub fn clear_decorated(&mut self) {
         self.decorated = false;
+    }
+    /// Keeps a reference to each of `starts`, which reach this chunk from across an aliased
+    /// edge. Decoration and terrain don't read these: the structures-only pass places them.
+    pub fn add_across_references(
+        &mut self,
+        starts: Vec<Arc<super::structure::start::StructureStart>>,
+    ) {
+        for start in starts {
+            let known = self.structure_starts.iter().chain(&self.across_references);
+            if !known
+                .into_iter()
+                .any(|s| s.name == start.name && s.chunk == start.chunk)
+            {
+                self.across_references.push(start);
+            }
+        }
     }
     /// Puts `starts` in place of the starts referencing this chunk, returning the old ones.
     pub fn replace_structure_starts(
@@ -1363,6 +1382,7 @@ where
                 block_entities: Vec::new(),
                 structure_starts: references,
                 own_starts,
+                across_references: Vec::new(),
                 entities: Vec::new(),
                 saved_root: Default::default(),
                 full: false,
@@ -1645,6 +1665,7 @@ where
             block_entities,
             structure_starts: references,
             own_starts,
+            across_references: Vec::new(),
             entities: Vec::new(),
             saved_root: Default::default(),
             full: false,
